@@ -1,5 +1,11 @@
+__pycache__/
+*.pyc
+*.pyo
+.coverage
+*.egg-info/
+build/
+dist/
+.pytest_cache/
 sweep/
 sweep
-__pycache__/
 logs/
-*.pyc
