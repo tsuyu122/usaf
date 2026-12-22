@@ -309,7 +309,7 @@ def setup_device(config: TrainConfig) -> tuple[torch.device, int, object]:
         if not torch.cuda.is_available():
             raise SystemExit(
                 "--cuda was requested but torch reports no CUDA device.\n"
-                f"  torch {torch.__version__} sees {torch.cuda.device_count()} GPUs.",
+                f"  torch {torch.__version__} sees {torch.cuda.device_count()} GPUs.\n"
                 "  Drop --cuda to use DirectML or the CPU."
             )
         device = torch.device("cuda")

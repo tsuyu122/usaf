@@ -52,7 +52,19 @@ def detect_model(model_path: str, vram_gb: float = 0, system_ram_gb: float = 0) 
     # for the string it was handed: "OSError: Repo id must use alphanumeric
     # chars, '-', '_' or '.'" - which says nothing about the missing
     # directory, and never mentions the path the user typed.
-    looks_local = os.path.sep in model_path or (os.path.altsep or "") in model_path
+    # Distinguish HuggingFace Hub IDs ("org/repo") from local paths on both
+    # Windows (altsep == "/") and Linux (sep == "/", altsep is None).
+    is_hf_id = (
+        not os.path.isabs(model_path)
+        and not model_path.startswith((".", "~"))
+        and "\\" not in model_path
+        and len(model_path.split("/")) == 2
+        and all(part and not part.isspace() for part in model_path.split("/"))
+    )
+    looks_local = os.path.isdir(model_path) or (
+        not is_hf_id
+        and (os.path.sep in model_path or (os.path.altsep is not None and os.path.altsep in model_path))
+    )
     if looks_local and not os.path.isdir(model_path):
         raise SystemExit(f"model directory not found: {model_path}")
 
