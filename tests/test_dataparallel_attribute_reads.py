@@ -20,6 +20,7 @@ import ast
 import pathlib
 
 import pytest
+from pathlib import Path
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TRAIN = ROOT / 'usaf' / 'train.py'

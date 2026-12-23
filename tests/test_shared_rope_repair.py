@@ -1,5 +1,6 @@
 import ast
 import pathlib
+from pathlib import Path
 
 SRC = pathlib.Path(__file__).resolve().parent.parent / "usaf"
 

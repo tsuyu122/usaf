@@ -13,8 +13,9 @@ import pytest
 import torch
 
 from usaf.moe_loader import QuantizedExpertCache
+from tests.tiny_moe import fixtures_dir
 
-E2E = r"C:\Users\hm\Projects\e2e"
+E2E = fixtures_dir()
 Q4 = os.path.join(E2E, "tiny-moe-q4", "experts_q4.pt")
 
 pytestmark = pytest.mark.skipif(not os.path.exists(Q4), reason="e2e fixture absent")
@@ -37,6 +38,8 @@ def _reference(q_dict, mod, dev):
         if m != mod:
             continue
         e = q_dict[full]
+        if isinstance(e, dict):
+            e = (e["q"], e["s"], e["z"], e["shape"])
         out[p] = dequantize_4bit(e[0], e[1], e[2], e[3], group_size=128)
     return {k: v.to(dev) for k, v in out.items()}
 

@@ -258,6 +258,10 @@ class QuantizedExpertCache:
                 # name, so evicting an expert releases both.
                 while len(pinned) > self._max_pinned:
                     pinned.pop(next(iter(pinned)))
+            elif src is not t:
+                # The buffer is reused, its contents are not: the caller's
+                # tensor carries whatever the optimizer has written since.
+                src.copy_(t)
             out[k] = src.to(dev, non_blocking=True)
         return out
     def get_expert_weights(self, expert_module_name: str) -> dict[str, torch.nn.Parameter]:
@@ -860,8 +864,20 @@ class TopKImportanceStore:
         flat = g.detach().to("cpu").float().reshape(-1).abs()
         k = max(1, int(flat.numel() * self._frac * self._cand))
         v, i = torch.topk(flat, min(k, flat.numel()))
-        self._vals[full_name][int(ei)] = v
-        self._idx[full_name][int(ei)] = i.to(torch.long) + int(ei) * flat.numel()
+        i = i.to(torch.long) + int(ei) * flat.numel()
+        ei = int(ei)
+        if ei in self._vals[full_name]:
+            # A later sample adds to the earlier ones instead of replacing them.
+            # Only the candidates are kept, so a weight counts from the samples
+            # in which it ranked among them.
+            joined = torch.cat([self._idx[full_name][ei], i])
+            i, where = torch.unique(joined, return_inverse=True)
+            total = torch.zeros(i.numel()).scatter_add_(
+                0, where, torch.cat([self._vals[full_name][ei], v]))
+            v, top = torch.topk(total, min(k, total.numel()))
+            i = i[top]
+        self._vals[full_name][ei] = v
+        self._idx[full_name][ei] = i
 
     def select(self, frac: float | None = None) -> dict[str, torch.Tensor]:
         """Merge per-expert candidates into global flat active indices."""

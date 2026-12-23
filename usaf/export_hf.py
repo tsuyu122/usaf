@@ -74,6 +74,36 @@ def _base_tensors(model_path: str) -> dict[str, torch.Tensor]:
     return out
 
 
+MAX_SHARD_BYTES = 5 * 1024 ** 3
+
+
+def _save_sharded(state: dict, out_path: str, save_file,
+                  max_bytes: int = MAX_SHARD_BYTES) -> None:
+    """One file when it fits, otherwise the sharded layout transformers reads."""
+    shards: list[dict] = [{}]
+    size = total = 0
+    for name, tensor in state.items():
+        n = tensor.numel() * tensor.element_size()
+        if shards[-1] and size + n > max_bytes:
+            shards.append({})
+            size = 0
+        shards[-1][name] = tensor
+        size += n
+        total += n
+    weight_map = {}
+    for i, shard in enumerate(shards, 1):
+        fname = ("model.safetensors" if len(shards) == 1 else
+                 f"model-{i:05d}-of-{len(shards):05d}.safetensors")
+        save_file({k: v.contiguous() for k, v in shard.items()},
+                  os.path.join(out_path, fname), metadata={"format": "pt"})
+        weight_map.update(dict.fromkeys(shard, fname))
+    if len(shards) > 1:
+        with open(os.path.join(out_path, "model.safetensors.index.json"),
+                  "w", encoding="utf-8") as f:
+            json.dump({"metadata": {"total_size": total},
+                       "weight_map": weight_map}, f, indent=2)
+
+
 def export_hf_model(base_path: str, quant_path: str, sparse_path: str,
                     out_path: str, group_size: int = 128) -> str:
     """Write a plain HuggingFace model directory from a finished run."""
@@ -140,9 +170,7 @@ def export_hf_model(base_path: str, quant_path: str, sparse_path: str,
     os.makedirs(out_path, exist_ok=True)
     from safetensors.torch import save_file
 
-    save_file({k: v.contiguous() for k, v in base.items()},
-              os.path.join(out_path, "model.safetensors"),
-              metadata={"format": "pt"})
+    _save_sharded(base, out_path, save_file)
 
     for name in AUX_FILES:
         src = os.path.join(base_path, name)
@@ -163,22 +191,3 @@ def export_hf_model(base_path: str, quant_path: str, sparse_path: str,
     print(f"  wrote {len(base)} tensors to {out_path}")
     print(f"  {trained_experts} trained experts, {len(routers)} trained routers")
     return out_path
-
-
-def _verify_loadable(out_path: str) -> None:
-    """Refuse a directory the loader cannot read back.
-
-    Writing a file is not the same as producing a model. If the expert names were
-    written in the module spelling, from_pretrained succeeds, reports the missing
-    keys, and fills them with fresh random weights - so the check that matters is
-    a real load with no missing keys, not the existence of the file.
-    """
-    from transformers import AutoModelForCausalLM
-
-    model = AutoModelForCausalLM.from_pretrained(out_path, dtype=torch.float16)
-    missing = [n for n, _ in model.named_parameters()
-               if n not in dict(model.named_parameters())]
-    if missing:
-        raise SystemExit(f"exported model is missing {len(missing)} parameters")
-    print(f"  verified: loads with {sum(p.numel() for p in model.parameters()):,} "
-          "parameters and no missing keys")

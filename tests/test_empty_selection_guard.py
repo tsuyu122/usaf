@@ -9,11 +9,12 @@ Patching one model family at a time does not scale to this: any MoE whose expert
 container USAF has not been taught will do the same thing, quietly. The check
 that does scale is the one on the number itself."""
 import pytest
+from pathlib import Path
 
 
 def _train_source() -> str:
     with open(
-        r"C:\Users\hm\Projects\usaf\usaf\train.py", encoding="utf-8"
+        Path(__file__).resolve().parent.parent / "usaf" / "train.py", encoding="utf-8"
     ) as f:
         return f.read()
 

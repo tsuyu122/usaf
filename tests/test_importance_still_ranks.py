@@ -14,8 +14,9 @@ import subprocess
 import sys
 
 import pytest
+from tests.tiny_moe import fixtures_dir
 
-E2E = r"C:\Users\hm\Projects\e2e"
+E2E = fixtures_dir()
 MODEL = os.path.join(E2E, "tiny-moe")
 Q4 = os.path.join(E2E, "tiny-moe-q4", "experts_q4.pt")
 DATA = os.path.join(E2E, "data.jsonl")

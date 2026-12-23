@@ -11,8 +11,9 @@ import pytest
 import torch
 
 from usaf.moe_loader import QuantizedExpertCache
+from tests.tiny_moe import fixtures_dir
 
-E2E = r"C:\Users\hm\Projects\e2e"
+E2E = fixtures_dir()
 Q4 = os.path.join(E2E, "tiny-moe-q4", "experts_q4.pt")
 
 pytestmark = pytest.mark.skipif(not os.path.exists(Q4), reason="e2e fixture absent")

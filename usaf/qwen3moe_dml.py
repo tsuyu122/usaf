@@ -62,6 +62,17 @@ def dml_qwen3_experts_forward(
                     store.add(full_name, ei, g)
                 return _hook
 
+    # Each expert only needs the tokens routed to it: the others are multiplied
+    # by zero and get no gradient either way. DirectML keeps the dense path,
+    # because nonzero and index_add fail there.
+    rows = None
+    if hidden_states.device.type != "privateuseone":
+        hs = hidden_states.reshape(-1, hidden_states.shape[-1])
+        final = final.reshape(-1, final.shape[-1])
+        nz = weights_t.detach().nonzero(as_tuple=False)  # sorted by expert
+        counts = torch.bincount(nz[:, 0], minlength=self.num_experts).tolist()
+        rows = torch.split(nz[:, 1], counts)
+
     for ei in range(self.num_experts):
         wg = gup[ei].detach()
         wd = dwn[ei].detach()
@@ -71,12 +82,23 @@ def dml_qwen3_experts_forward(
             wg.register_hook(_make_hook(prefix + ".gate_up_proj", gup.shape, ei))
             wd.register_hook(_make_hook(prefix + ".down_proj", dwn.shape, ei))
 
-        gu = F.linear(hidden_states, wg)
+        # An expert with no tokens still runs on an empty slice while capturing,
+        # so that its (zero) gradient is reported like any other.
+        if rows is not None and not capture and rows[ei].numel() == 0:
+            continue
+        x = hidden_states if rows is None else hs.index_select(0, rows[ei])
+        gu = F.linear(x, wg)
         gate, up = gu.chunk(2, dim=-1)
         cur = self.act_fn(gate) * up
         cur = F.linear(cur, wd)
-        final = final + cur.float() * weights_t[ei].float().unsqueeze(-1)
+        if rows is None:
+            final = final + cur.float() * weights_t[ei].float().unsqueeze(-1)
+        else:
+            w = weights_t[ei].index_select(0, rows[ei]).float().unsqueeze(-1)
+            final = final.index_add(0, rows[ei], cur.float() * w)
 
+    if rows is not None:
+        final = final.reshape(hidden_states.shape)
     return final.to(hidden_states.dtype)
 
 

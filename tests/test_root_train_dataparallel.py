@@ -17,11 +17,13 @@ The suffix check is exercised against real wrappers instead.
 import pathlib
 
 import pytest
+from tests.tiny_moe import fixtures_dir
+from pathlib import Path
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ROOT_SCRIPT = ROOT / "train.py"
 USAF = ROOT / "usaf" / "train.py"
-E2E = pathlib.Path("C:/Users/hm/Projects/e2e")
+E2E = pathlib.Path(fixtures_dir())
 FIXTURE = E2E / "k8"
 
 pytestmark = pytest.mark.skipif(

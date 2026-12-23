@@ -11,6 +11,7 @@ import pytest
 import torch
 
 from usaf.train import _expert_shapes, _validate_quant_weights
+from tests.tiny_moe import fixtures_dir
 
 
 def _entry(shape):
@@ -86,7 +87,7 @@ def test_validation_catches_a_real_mismatched_fixture(tmp_path):
     """Against the actual fixture files, not a hand-written stand-in."""
     import os
 
-    e2e = r"C:\Users\hm\Projects\e2e"
+    e2e = fixtures_dir()
     moe_q4 = os.path.join(e2e, "tiny-moe-q4", "experts_q4.pt")
     mixtral_q4 = os.path.join(e2e, "tiny-mixtral-q4", "experts_q4.pt")
     if not (os.path.exists(moe_q4) and os.path.exists(mixtral_q4)):

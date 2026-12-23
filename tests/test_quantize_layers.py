@@ -16,8 +16,9 @@ import re
 
 import pytest
 import torch
+from tests.tiny_moe import fixtures_dir
 
-E2E = r"C:\Users\hm\Projects\e2e"
+E2E = fixtures_dir()
 MODEL = os.path.join(E2E, "tiny-moe")
 
 pytestmark = pytest.mark.skipif(not os.path.isdir(MODEL),

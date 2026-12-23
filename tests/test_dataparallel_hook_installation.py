@@ -18,8 +18,9 @@ mismatch raises instead of passing silently.
 import os
 
 import pytest
+from tests.tiny_moe import fixtures_dir
 
-E2E = "C:/Users/hm/Projects/e2e"
+E2E = fixtures_dir()
 MODEL = "k8"
 
 pytestmark = pytest.mark.skipif(

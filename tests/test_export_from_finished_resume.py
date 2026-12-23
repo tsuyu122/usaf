@@ -16,8 +16,9 @@ import subprocess
 import sys
 
 import pytest
+from tests.tiny_moe import fixtures_dir
 
-E2E = "C:/Users/hm/Projects/e2e"
+E2E = fixtures_dir()
 MODEL = "tiny-moe"
 
 pytestmark = pytest.mark.skipif(

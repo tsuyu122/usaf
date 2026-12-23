@@ -26,8 +26,9 @@ import subprocess
 import sys
 
 import pytest
+from tests.tiny_moe import fixtures_dir
 
-E2E = "C:/Users/hm/Projects/e2e"
+E2E = fixtures_dir()
 
 pytestmark = pytest.mark.skipif(
     not os.path.isdir(os.path.join(E2E, "tiny-moe")),

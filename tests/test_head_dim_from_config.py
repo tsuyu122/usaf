@@ -13,6 +13,7 @@ because the thing under test is a getattr against an object the real loader
 builds.
 """
 import json
+import os
 
 ZAYA = dict(
     model_type="qwen3_moe",
@@ -49,9 +50,9 @@ def test_a_declared_head_dim_is_used_as_declared(tmp_path):
 def test_a_config_without_head_dim_still_gets_one(tmp_path):
     from usaf.model_factory import detect_model
     cfg = _model(tmp_path)
-    d = json.loads(open(cfg + r"\config.json", encoding="utf-8").read())
+    d = json.loads(open(os.path.join(cfg, "config.json"), encoding="utf-8").read())
     del d["head_dim"]
-    open(cfg + r"\config.json", "w", encoding="utf-8").write(json.dumps(d))
+    open(os.path.join(cfg, "config.json"), "w", encoding="utf-8").write(json.dumps(d))
     got = detect_model(cfg)
     assert got.head_dim == 256, got.head_dim
 

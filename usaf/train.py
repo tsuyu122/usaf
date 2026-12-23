@@ -138,6 +138,20 @@ def build_parser():
     p.add_argument("--no-resident", action="store_true")
     p.add_argument("--frozen-cache-n", type=int, default=0)
     p.add_argument("--eval-every", type=int, default=15)
+    p.add_argument("--selection", choices=["importance", "random", "none"],
+                   default="importance",
+                   help="How the active weights are chosen. random is the "
+                        "control for an experiment: same count, no reselection; "
+                        "none trains the router alone")
+    p.add_argument("--seed", type=int, default=0,
+                   help="Seed of the random selection")
+    p.add_argument("--eval-file", type=str, default="",
+                   help="JSONL used for --eval-every, all of it, instead of "
+                        "the few samples split off the dataset")
+    p.add_argument("--reselect-drop", type=float, default=0.1,
+                   help="Share of the active set swapped at each reselection")
+    p.add_argument("--importance-samples", type=int, default=8,
+                   help="Samples whose gradients are summed to rank weights")
 
     p.add_argument("--cuda", action="store_true", default=None)
     p.add_argument("--no-cuda", action="store_true", default=None)
@@ -197,6 +211,11 @@ class TrainConfig:
     router_lr: float = 0.0
     train_from: int = 0
     reselect_every: int = 50
+    reselect_drop: float = 0.1
+    selection: str = "importance"
+    seed: int = 0
+    eval_file: str = ""
+    importance_samples: int = 8
     generate_after: str = ""
     generate_tokens: int = 48
     # Wrap generation prompts the way the dataset wraps its user lines. None
@@ -252,6 +271,11 @@ def parse_args(args=None) -> TrainConfig:
         router_lr=ns.router_lr,
         train_from=ns.train_from,
         reselect_every=ns.reselect_every,
+        reselect_drop=ns.reselect_drop,
+        eval_file=ns.eval_file,
+        seed=ns.seed,
+        selection=ns.selection,
+        importance_samples=ns.importance_samples,
         generate_after=ns.generate_after,
         generate_tokens=ns.generate_tokens,
         use_frozen_cache=not ns.no_frozen_cache,
@@ -333,16 +357,8 @@ def setup_device(config: TrainConfig) -> tuple[torch.device, int, object]:
             torch.backends.cudnn.allow_tf32 = True
             print("  AMP (manual loss scaling) + cuDNN benchmark + TF32 enabled")
     else:
-        # DirectML is tried first on a machine with no CUDA, which is the
-        # intended fallback order. What is not acceptable is importing it
-        # unguarded: a torch/directml mismatch fails inside the Windows
-        # loader, and under faulthandler - which pytest turns on - that kills
-        # the interpreter with STATUS_ENTRYPOINT_NOT_FOUND and no Python
-        # exception, so `except ImportError` below never got to run and the
-        # whole suite died here. has_dml() imports through the guarded loader
-        # in usaf.utils, so an unusable install is known before anything native
-        # is touched. Exception rather than ImportError for the same reason:
-        # a backend that cannot start should degrade to CPU, not end the run.
+        # DirectML is the fallback without CUDA. has_dml() imports it through a guarded
+        # loader: a mismatched build can kill the interpreter instead of raising.
         device = torch.device("cpu")
         try:
             from usaf.utils import get_dml_device, has_dml
@@ -389,17 +405,8 @@ def main(args=None):
     print(f"Param naming: {moe_cfg.expert_prefix} -> {moe_cfg.expert_param_names}")
     print(f"Router: {moe_cfg.router_path}")
 
-    # setup_device first, then announce. Announcing first meant a run that died
-    # a line later still left "Backend: CUDA" as the last thing on screen,
-    # claiming a backend it never got to use.
-    #
-    # And the label is read off the device that came back, not off the flag
-    # that was asked for. Deriving it from config.use_cuda claimed DirectML on
-    # every non-CUDA run, including the ones where importing DirectML failed
-    # and the device was the CPU - the same overclaim, one level down, and the
-    # reason a run on the wrong backend is not obvious from the log. When
-    # DirectML was asked for and is not there, that is said outright rather than
-    # blended into a slash-separated label nobody can read as either thing.
+    # Announce only after setup_device, and name the device that came back,
+    # not the flag that was asked for.
     device, n_gpus, scaler = setup_device(config)
     _t = device.type
     if _t == "cuda":
@@ -414,20 +421,8 @@ def main(args=None):
         print(f"\nBackend: {_backend}")
 
     if config.use_multi_gpu and n_gpus > 1 and config.use_cuda:
-        # Do not claim a split that cannot happen. The forward loop below walks
-        # layers[i](...) on submodules taken off model.module, never model(...),
-        # and DataParallel only scatters when its own forward is called. The
-        # wrapper is therefore never entered: every microbatch runs entirely on
-        # device 0 and the second card sits idle. Two GPUs reported as
-        # DataParallel and running on one is the worst kind of wrong here - it
-        # costs nothing to notice and it makes a 2x machine look like a 1x one
-        # in every timing.
-        #
-        # The sparse path also rules out a quick fix: experts are injected by
-        # per-layer pre-hooks and the backward is threaded one layer at a time,
-        # so there is no single call for DataParallel to scatter. Making this
-        # real means sharding layers across devices, which is a redesign rather
-        # than a flag.
+        # No DataParallel here: the loop calls layers one at a time, so the wrapper's
+        # forward never runs and a second GPU would sit idle. Splitting needs layer sharding.
         print(f"GPUs visible: {n_gpus} - forward on device 0 only, "
               f"the sparse path bypasses DataParallel")
     else:
@@ -436,6 +431,9 @@ def main(args=None):
     print(f"\nDataset: {config.dataset_path}")
     train_samples, eval_samples, heldout_samples = _load_dataset(
         config.dataset_path, config.seq_len)
+    if config.eval_file:
+        eval_samples = _load_eval_file(config.eval_file, config.seq_len)
+        print(f"  Evaluation: {len(eval_samples)} samples from {config.eval_file}")
 
     if config.epochs > 0:
         eff_batch = config.microbatch * config.accum
@@ -443,33 +441,17 @@ def main(args=None):
         config.steps = max(1, int(config.epochs * tokens_per_epoch / (eff_batch * config.seq_len)))
 
     eff_batch = config.microbatch * config.accum
-    print(f"Steps: {config.steps}, Batch: {config.microbatch}Ã—{config.accum}={eff_batch}")
+    print(f"Steps: {config.steps}, Batch: {config.microbatch}x{config.accum}={eff_batch}")
     print(f"Tokens: {config.steps * eff_batch * config.seq_len:,}")
 
-    # The whole model path, not its last segment.
-    #
-    # split on forward slash strips a directory on Linux and does nothing at
-    # all on Windows, where the separator is a backslash. So the full path
-    # reached the resolver here, the bare name reached it on Kaggle, and the
-    # difference only ever showed up on the platform nobody develops on.
-    # Resolving beside the model directory is the contract, and handing the
-    # function a basename throws away exactly what it needs to do that.
+    # Pass the whole model path: the experts are resolved beside the model directory.
     config.quant_path = _resolve_quant_path(
         config.quant_path, config.model_path
     )
     print(f"Q4 weights: {config.quant_path}")
 
-    # A layer budget is an estimate, and the estimate for a model only ever
-    # met on real hardware was optimistic: it chose 14 trainable layers for
-    # ZAYA1-8B on a 15.6 GB T4, the run got 65 minutes in, and it died trying to
-    # allocate 256 MB with 194 MB free. Rather than treat that as a lost run,
-    # the load and the training loop are repeated with fewer layers: each OOM
-    # drops the layer count to three quarters and starts again. The frozen
-    # activation cache is rebuilt from scratch on the way in, so nothing from
-    # the failed attempt is carried over.
-    #
-    # A shrink that cannot save memory never will, so at one layer the loop stops
-    # and reports rather than grinding.
+    # The layer budget is an estimate. On OOM, retry with three quarters of the layers
+    # (the frozen cache is rebuilt); at one layer, give up.
     def _memory_report(dev):
         """What the device held when it ran out, in one line.
 
@@ -569,6 +551,8 @@ def main(args=None):
             )
             if _resume is not None:
                 _apply_resume_overlays(_resume, _cache)
+                _restore_routers(_resume, dict(
+                    getattr(_model, "module", _model).named_parameters()))
                 print(f"  Applied trained weights from {_resume.get('step', '?')} "
                       f"steps ({len(_resume['masters'])} tensors)")
             results = run_benchmark(
@@ -610,14 +594,7 @@ def main(args=None):
             _mem = _memory_report(device)
             if _mem:
                 _why = _why + _mem
-            # The model, the expert cache and the quantized dict are locals of
-            # _load_and_run, so they go away with that frame and gc.collect()
-            # has nothing to find. An earlier version tried to clear them out of
-            # globals(), where they never were, which meant the collection was
-            # the only thing standing between a failed attempt and the next one.
-            # An even later version deleted the exception first, on the theory
-            # that a caught exception pins its traceback; measured on this
-            # interpreter, CPython does not, and the del changed nothing.
+            # Model, cache and q_dict are locals of _load_and_run, so gc.collect() is enough.
             gc.collect()
             if device.type == "cuda":
                 torch.cuda.empty_cache()
@@ -725,6 +702,35 @@ def _apply_resume_overlays(resume_ckpt: dict, cache) -> dict[str, torch.Tensor]:
         p = torch.nn.Parameter(vals.float(), requires_grad=False)
         cache.overlays[fname] = (active_idx[fname].reshape(-1).to(torch.long), p)
     return active_idx
+
+def _restore_routers(resume_ckpt: dict, params: dict) -> int:
+    """Copy the trained router gates of a checkpoint over the loaded ones.
+
+    ``params`` maps name to live parameter. A checkpoint gate with nowhere to
+    go is an error: skipping it would silently run the untrained gate.
+    """
+    saved = resume_ckpt.get("routers") or {}
+    missing = [n for n in saved if n not in params]
+    if missing:
+        raise SystemExit(
+            f"checkpoint has trained routers this run does not hold: "
+            f"{missing[:3]}. Use the same model and --train-from."
+        )
+    with torch.no_grad():
+        for name, value in saved.items():
+            params[name].copy_(value.to(params[name].device, params[name].dtype))
+    return len(saved)
+
+
+def _load_eval_file(path: str, seq_len: int) -> list[dict]:
+    """Every sample of a held-out JSONL, in file order."""
+    with open(path, encoding="utf-8") as f:
+        rows = [json.loads(line) for line in f if line.strip()]
+    good = [r for r in rows if len(r["input_ids"]) == seq_len]
+    if not good:
+        raise SystemExit(f"--eval-file: no line of {path} has {seq_len} tokens")
+    return good
+
 
 def _weights_to_load(wf: dict, mp, expert_tensor_names: set[str]) -> dict:
     """Which file keys to load, and under which module name.
@@ -893,14 +899,7 @@ def _resolve_quant_path(quant_path: str, model_name: str) -> str:
     directory form, and say exactly what is expected when nothing is there.
     """
     if not quant_path:
-        # Next to the model, not next to wherever the user happens to be.
-        #
-        # usaf.quantize writes <model>-q4/experts_q4.pt resolved from the model
-        # directory it was pointed at. The trainer looked for a bare relative
-        # name, so the two commands only agreed when the model was a directory
-        # sitting in the current directory. Handed any other path - what the Kaggle
-        # kernel does, and what anyone who types a path does - quantize succeeded
-        # and train then said the file was not there.
+        # usaf.quantize writes <model>-q4/ beside the model, so look there, not in the cwd.
         _mp = os.path.abspath(model_name)
         quant_path = os.path.join(os.path.dirname(_mp),
                                  os.path.basename(_mp) + "-q4",
@@ -1289,20 +1288,8 @@ def materialize_meta_tensors(model, cfg, device, model_path, expert_modules):
     for mn, mod in model.named_modules():
         for bn, b in list(mod._buffers.items()):
             if b is not None and b.device.type == "meta":
-                # Stacks that carry one RoPE per layer type register the buffer
-                # under a name built from that type - "default_inv_freq",
-                # "hybrid_sliding_inv_freq" - and look it up by that name in
-                # forward. Matching only the literal name "inv_freq" left every
-                # one of them on meta, and the first forward died with
-                # AttributeError on "None_inv_freq". Anything ending in
-                # _inv_freq is a RoPE frequency buffer; the prefix names the
-                # layer type it belongs to.
-                # A stack with one RoPE per layer type registers two buffers per
-                # type: "<type>_inv_freq" and a clone named
-                # "<type>_original_inv_freq". transformers' own single-RoPE
-                # modules use the same "original" suffix with no prefix. Either
-                # way the "original" copy is a clone, not a per-type frequency,
-                # so it is skipped and filled from the primary below.
+                # RoPE buffers may be named per layer type (<type>_inv_freq). Their "original"
+                # clones are skipped here and filled from the primary below.
                 if bn == "inv_freq":
                     _lt = None
                 elif bn == "original_inv_freq" or bn.endswith("_original_inv_freq"):
@@ -1314,14 +1301,7 @@ def materialize_meta_tensors(model, cfg, device, model_path, expert_modules):
                     _lt = None
                     bn = None
                 if bn is not None:
-                    # Rebuild RoPE exactly the way transformers does, from
-                    # the config. The previous code guessed the rotary dim
-                    # with getattr(mod, "dim", getattr(mod, "head_dim", 128)),
-                    # but rotary modules expose neither attribute, so it
-                    # always fell through to a hardcoded 128. On a model
-                    # whose real head_dim differs that produced an inv_freq
-                    # of the wrong length, and the forward died with
-                    # "The size of tensor a (8) must match tensor b (128)".
+                    # Rebuild RoPE from the config, as transformers does: rotary modules expose no dim.
                     _inv = _rebuild_inv_freq(mod, cfg, _lt).to(device=device)
                     mod._buffers[bn] = _inv
 
@@ -1363,14 +1343,8 @@ def materialize_meta_tensors(model, cfg, device, model_path, expert_modules):
                 _emb.detach().clone().to(device=device), requires_grad=False)
             print("  tied lm_head.weight to the input embedding", flush=True)
 
-    # Buffers that are registered but not persisted - an aux-loss accumulator
-    # like a router's balancing bias is the common case - have no checkpoint
-    # entry and no reconstruction rule. transformers builds them in __init__, and
-    # __init__ is exactly what cannot run against a meta model. Zeros are the
-    # faithful value for an accumulator that has never seen a step, so they are
-    # filled and named. A parameter in the same position is NOT zero-filled: a
-    # zeroed weight trains and exports as a model that looks fine and is wrong,
-    # so that still stops the run.
+    # Non-persisted buffers (e.g. router bias accumulators) have no checkpoint entry:
+    # zero them. Never zero-fill a parameter, that would export a broken model.
     zeroed: list[str] = []
     for _mn4, _mod4 in model.named_modules():
         for _bn4, _b4 in list(_mod4._buffers.items()):
@@ -1387,18 +1361,8 @@ def materialize_meta_tensors(model, cfg, device, model_path, expert_modules):
               + (f", ... and {len(uniq_z) - 3} more" if len(uniq_z) > 3 else ""),
               flush=True)
 
-    # Anything still on meta at this point is a tensor the model was built with
-    # and nothing ever filled in: not in the checkpoint, not an expert, and not
-    # one of the RoPE buffers repaired above. The first forward then reaches it,
-    # does arithmetic against a real tensor, and dies hundreds of lines later
-    # with "Tensor on device meta is not on the expected device", which names
-    # neither the tensor nor the module. ZAYA1-8B did exactly that on a Kaggle
-    # T4, after a completely normal-looking load. Checking here costs one walk
-    # and turns an obscure crash into a list of names.
-    #
-    # Expert tensors are excluded on purpose. They are cleared from the modules
-    # below and refilled from the quantized cache by forward pre-hooks, so
-    # finding them on meta is the design, not a defect.
+    # Fail now, by name, on anything still on meta. Experts are excluded: the forward
+    # pre-hooks refill them from the quantized cache.
     def _is_expert(_name):
         return any(_name == _em or _name.startswith(_em + ".") for _em in expert_modules)
 
@@ -1596,6 +1560,9 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
         for pn in moe_cfg.expert_param_names
     }
     DETACH_AT = min(train_layers) - 1
+    EVAL_MAX = len(eval_samples) if config.eval_file else 6
+    N_IMP = 1 if os.environ.get("SMOKE_N") else max(1, config.importance_samples)
+    RESELECT_DROP = config.reselect_drop
     MICROBATCH = config.microbatch
     ACCUM = config.accum
     SEQ = config.seq_len
@@ -1610,7 +1577,8 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
     ROUTER_LR = router_learning_rate(LR_PEAK, config.router_lr)
     WD = config.weight_decay
     STEPS = config.steps
-    RESELECT_EVERY = config.reselect_every
+    # The random control keeps one set for the whole run.
+    RESELECT_EVERY = 0 if config.selection != "importance" else config.reselect_every
     USE_RESIDENT = config.use_resident
 
     from usaf.checkpoint import save_sparse_checkpoint
@@ -1631,14 +1599,8 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
         LOG_PATH = os.path.join(config.log_dir, f"train_{_tag}.jsonl")
         print(f"  Log: {LOG_PATH}")
 
-    # GraniteMoe multiplies its embedding by config.embedding_multiplier - 12.0
-    # for this checkpoint - before the first layer, and the model does it inside
-    # embed_tokens.forward-equivalent, not inside the Embedding. Replaying the stack
-    # by hand without it trains a different function: the input arrives 12x too
-    # small, which put the opening loss at 55 on a model whose real loss on the
-    # same data is 2.46, and the run converged to 0.0007 by fitting the wrong
-    # function. The exported weights then went onto the real model and answered in
-    # noise. A weight-file check cannot see this - only the forward can.
+    # GraniteMoe scales embeddings by embedding_multiplier outside the Embedding module;
+    # replaying the stack without it trains a different function.
     _mult = embedding_scale(model_cfg)
     if _mult != 1.0:
         print(f'  embedding_multiplier: {_mult} (HF aplica antes da camada 0)')
@@ -1650,14 +1612,7 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
         hidden = embedded(input_ids)
         s_len = hidden.shape[1]
         pos_ids = torch.arange(s_len, device=device).unsqueeze(0)
-        # The rotary is built by the adapter, not here. A stack with one RoPE per
-        # layer type needs a different pair per type, and computing a single
-        # shared pair first would be work thrown away - and, for those stacks,
-        # the wrong one.
-        # The mask is built in the run dtype. It used to be hardcoded fp16,
-        # which mismatches a bf16 model: the fill value is fine in bf16 (same
-        # exponent range as fp32) but an fp16 mask added to bf16 activations
-        # either promotes the whole block or fails, depending on the kernel.
+        # The adapter builds the rotary (one per layer type). The mask uses the run dtype.
         _dt = hidden.dtype
         mask = torch.triu(
             torch.full((s_len, s_len), torch.finfo(_dt).min, device=device, dtype=_dt),
@@ -1665,19 +1620,12 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
         adapter = _DecoderAdapter(layers, rotary, model_cfg, hidden, pos_ids, mask)
         return hidden, pos_ids, adapter, mask
 
-    # Frozen activation cache for layers 0..DETACH_AT.
-    #
-    # --no-frozen-cache used to be a flag that changed nothing: the config field
-    # was read, printed as "Frozen cache: True/False", and no cache was ever
-    # built. Layers 0..DETACH_AT are frozen by construction (only layers above
-    # DETACH_AT are trainable), so their output for a given sample does not
-    # change during a run and can be computed once and reused.
-    #
-    # Declared here rather than inside the block: the release that follows the
-    # importance pass reads it, and with the frozen cache disabled it would not
-    # exist - which is how a run with --no-frozen-cache died with
-    # UnboundLocalError after the importance pass instead of training.
+    # Frozen activation cache for layers 0..DETACH_AT, computed once per sample.
+    # Declared here because later code reads it even with --no-frozen-cache.
     _cache_layers: list[int] = []
+    # hidden@DETACH_AT of the evaluation samples, filled before the frozen
+    # experts are freed: they are not part of the training cache.
+    _eval_hidden: dict[int, torch.Tensor] = {}
     if config.use_frozen_cache:
         if DETACH_AT >= 0:
             from usaf.frozen_cache import build_frozen_cache
@@ -1694,15 +1642,8 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
                     _h = _ad.call(_i, _h, _pos)
                 return _h
 
-            # Building the cache re-runs layers 0..DETACH_AT for every sample, and
-            # the experts those layers need come out of the 4-bit payload every
-            # time. For ZAYA that is 11.7 GB dequantized per sample across 124
-            # samples, and it is where the build spends its time: a 4.93 ms
-            # matmul layer against a 32 s sample, measured on a real T4. The
-            # resident set dequantizes once and keeps it, turning a repeated
-            # dequant into a repeated read. It covers only the frozen layers, it
-            # is released as soon as the cache is on disk, and the existing
-            # make_resident call for the trainable layers is untouched.
+            # Keep the frozen layers' experts dequantized while the cache is built, instead of
+            # dequantizing them again for every sample.
             _cache_layers = sorted({
                 int(_m.split(".")[2])
                 for _m in cache._expert_to_params
@@ -1735,19 +1676,34 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
             # need, and make_resident checks the budget against what is already
             # held - so holding both is how the second one gets skipped.
             if _cache_layers:
-                cache.free_frozen(DETACH_AT)
-                # _resident is deliberately NOT cleared here. The importance
-                # pass runs after this block and replays every layer by calling
-                # the module directly, which relies on the pre-hook having
-                # populated its expert weights. With the resident set dropped
-                # the weights are gone, the module has no gate_up_proj, and the
-                # run dies with AttributeError after spending an hour building
-                # the cache. The set is released once the importance pass is
-                # done, which is the first point where nothing reads it again.
+                # Generation, the eval report and samples left out of the cache
+                # all run the frozen layers again, so their experts must stay.
+                _can_free = (_n >= len(train_samples)
+                             and not config.generate_after
+                             and not config.eval_report)
+                if _can_free:
+                    if config.eval_every > 0:
+                        with torch.no_grad():
+                            for _s in eval_samples[:EVAL_MAX]:
+                                _eval_hidden[id(_s)] = _compute_hidden(_s).cpu()
+                        cache.evict_all()
+                    cache.free_frozen(DETACH_AT)
+                # Keep the resident set: the importance pass still needs those expert weights.
                 cache._prefetch_disabled = False
                 print("  resident mantida ate o importance pass", flush=True)
         else:
             print("  Frozen cache skipped: no layer is frozen (train-from is 0)")
+
+    def _hidden_at_detach(sample, adapter, hidden, pos_ids):
+        """Output of the frozen layers for one sample, cached when possible."""
+        if FROZEN_CACHE is not None and "_fidx" in sample:
+            from usaf.frozen_cache import get_hidden
+            return get_hidden(FROZEN_CACHE, sample["_fidx"], device).to(hidden.dtype)
+        if id(sample) in _eval_hidden:
+            return _eval_hidden[id(sample)].to(device)
+        for i in range(DETACH_AT + 1):
+            hidden = adapter.call(i, hidden, pos_ids)
+        return hidden
 
     def _head_loss(hidden, labels):
         logits = scaled_logits(lm_head, model_cfg, hidden, norm_fn)
@@ -1766,12 +1722,10 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
     evals = []
 
     @torch.no_grad()
-    def _eval_ppl(samples, max_n=6):
+    def _eval_ppl(samples, max_n=EVAL_MAX):
         """Token-weighted perplexity over the first ``max_n`` held-out samples.
 
-        Runs a full forward rather than the training path: evaluation samples
-        are not in the frozen cache, and correctness of the reported number
-        matters more than the speed of printing it.
+        The frozen layers come from the cache when it holds the sample.
         """
         if not samples:
             return None
@@ -1781,7 +1735,8 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
             ids = torch.tensor(s["input_ids"], dtype=torch.long).unsqueeze(0).to(device)
             lbl = torch.tensor(s["labels"], dtype=torch.long).unsqueeze(0).to(device)
             h, pos, ad, mask = _prelude(ids)
-            for i in range(N_LAYERS):
+            h = _hidden_at_detach(s, ad, h, pos)
+            for i in range(DETACH_AT + 1, N_LAYERS):
                 h = ad.call(i, h, pos)
             n_tok = int((lbl[:, 1:] != -100).sum().item())
             if n_tok:
@@ -1811,19 +1766,12 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
         ids = torch.tensor([sample["input_ids"]], dtype=torch.long).to(device)
         lbl = torch.tensor([sample["labels"]], dtype=torch.long).to(device)
         hidden, pos_ids, ad, mask = _prelude(ids)
-        # Under no_grad, like the training forward. The loop below replays every
-        # layer from xs_imp in reverse and threads the gradient through by hand,
-        # so the graph this loop used to build was never used for anything - it
-        # only pinned one layer worth of expert weights per layer, all at once,
-        # because autograd keeps a matmul weight alive until that matmul is
-        # differentiated. On a model small enough to fit, that is invisible. On
-        # one with eleven trainable layers it is the whole card, and it is why
-        # the importance pass ran out of memory on every layer count including
-        # two: the peak had nothing to do with how many layers were trainable,
-        # because it was always every layer at once.
+        # no_grad: the backward below is threaded layer by layer, and a graph here would
+        # pin every layer's expert weights at once.
         xs_imp = []
         with torch.no_grad():
-            for i in range(N_LAYERS):
+            hidden = _hidden_at_detach(sample, ad, hidden, pos_ids)
+            for i in range(DETACH_AT + 1, N_LAYERS):
                 xs_imp.append(hidden)
                 hidden = ad.call(i, hidden, pos_ids)
         cache.evict_all()
@@ -1833,21 +1781,14 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
         g_imp = h_last.grad
         for j in range(len(xs_imp) - 1, -1, -1):
             x2 = xs_imp[j].detach().requires_grad_(True)
-            out = ad.call(j, x2, pos_ids)
+            out = ad.call(DETACH_AT + 1 + j, x2, pos_ids)
             out.backward(g_imp)
             g_imp = x2.grad
             cache.evict_all()
         return loss.item()
 
     def _do_export():
-        #"""Write the merged model."""
-        #
-        # This has to be callable from the resume path as well. A run resumed
-        # at or past its final step returns early, because there is nothing to
-        # train, and that return used to sit above this block - so "train on one
-        # machine, come back, export the merged model" produced no file and no
-        # error. Training a checkpoint and exporting it is the whole point of
-        # the second command.
+        # Also reached from the resume path, so a finished run can still be exported.
         if not config.export_path:
             return
         print(f"\nExporting merged weights to {config.export_path}...")
@@ -1881,13 +1822,21 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
 
         print("Importance phase...")
         t0 = time.time()
-        N_IMP = 3 if not os.environ.get("SMOKE_N") else 1
         for imp_i in range(N_IMP):
             s = train_samples[imp_i % len(train_samples)]
             loss_imp = fwd_bwd_imp(s)
             print(f"  imp {imp_i+1}/{N_IMP} | loss {loss_imp:.4f} | {time.time()-t0:.0f}s")
 
         active_idx = imp_store.select(FRAC)
+        if config.selection == "random":
+            _gen = torch.Generator().manual_seed(config.seed)
+            active_idx = {
+                _n: torch.randperm(math.prod(_shapes[_n]),
+                                   generator=_gen)[:_i.numel()]
+                for _n, _i in sorted(active_idx.items())
+            }
+        if config.selection == "none":
+            active_idx = {_n: _i[:0] for _n, _i in active_idx.items()}
         # Release the candidates now that they have been ranked. The store keeps
         # cand_mult times the budget for every expert slice of every tensor, and
         # for ZAYA that is 805M values in float32 plus the same number of int64
@@ -1904,14 +1853,8 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
             cache._resident.clear()
             cache._resident_active = False
             print("  resident do cache liberada apos o importance pass", flush=True)
-        # A run that selects nothing is a run that trains no experts, and every
-        # other signal in it says otherwise: the architecture prints, the
-        # quantiser writes the tensors, the loss falls, the kernel reports
-        # Complete. ZAYA was trained for an hour that way. The reason is always
-        # the same - the capture lives inside the patched expert forward, and a
-        # model whose expert container nothing patched runs the stock forward,
-        # which has no hook. Patching one family at a time cannot keep up with
-        # that; refusing to continue can.
+        # An empty selection means the expert forward was not patched: the loss would still
+        # fall while no expert weight trains, so stop.
         if not active_idx:
             _n_mods = len(_expert_modules_by_name(model, _expert_modules))
             raise SystemExit(
@@ -1983,6 +1926,15 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
               f"SGD+momentum lr={ROUTER_LR:g}, {LR_PEAK / ROUTER_LR:.0f}x "
               f"lower than the experts")
 
+    if resume_ckpt is not None:
+        _n_r = _restore_routers(resume_ckpt, router_params or {})
+        print(f"  Router gates restored: {_n_r}")
+        if router_opt is not None and resume_ckpt.get("router_optimizer"):
+            router_opt.load_state_dict(resume_ckpt["router_optimizer"])
+            # The saved state carries the old rate; this run's flag decides it.
+            for _g in router_opt.param_groups:
+                _g["lr"] = ROUTER_LR
+
     opt = SparseAdam(masters, active_idx=active_idx, lr=LR_PEAK, weight_decay=WD, compact_params=True)
     if resume_ckpt is not None and "optimizer" in resume_ckpt:
         opt.load_state_dict(resume_ckpt["optimizer"])
@@ -2036,11 +1988,23 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
 
         return loss.item()
 
-    losses = []
-    si = 0
+    if resume_ckpt is None:
+        losses = []
+    # Carry on through the data instead of starting the same batches again.
+    si = (start_step - 1) * ACCUM * MICROBATCH
     t_start = time.time()
     good_streak = 0
     loss_scale = 4096.0
+
+    def _report_eval(at_step):
+        ppl = _eval_ppl(eval_samples)
+        if ppl is None:
+            return
+        evals.append((at_step, ppl))
+        print(f"  [eval {at_step}] ppl={ppl:.4f}", flush=True)
+        if LOG_PATH:
+            with open(LOG_PATH, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"step": at_step, "eval_ppl": round(ppl, 4)}) + "\n")
 
     print(f"\n=== Training ({STEPS} steps) ===\n")
     def do_reselect(_step):
@@ -2051,7 +2015,7 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
         variable was read once and used once more, to record itself. Only the
         standalone root train.py had this. A name on a flag is not behaviour.
         """
-        nonlocal active_idx, masters, sparse_store, opt
+        nonlocal active_idx, masters, sparse_store
         t0 = time.time()
         print(f"  [reselect step {_step}] dense importance pass...", flush=True)
 
@@ -2060,8 +2024,10 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
                 model, _expert_modules).items():
             _mod._grad_capture = (_imp, _m)
 
-        fwd_bwd_imp(train_samples[0])
-        new_idx = _imp.select(FRAC)
+        for _k in range(N_IMP):
+            fwd_bwd_imp(train_samples[(si + _k) % len(train_samples)])
+        # Twice the budget, best first, so there are inactive weights to grow.
+        ranked = _imp.select(min(1.0, 2 * FRAC))
         _imp.zero_()
         del _imp
 
@@ -2070,56 +2036,42 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
         _kept_n = _dropped_n = _grown_n = 0
 
         for fname, old in active_idx.items():
-            nw = new_idx.get(fname)
-            if nw is None or nw.numel() == 0:
-                _new_active[fname] = old.clone()
-                _new_masters[fname] = masters[fname]
-                continue
-            # Set arithmetic in Python over a 110M-parameter active set. Each
-            # tensor holds millions of indices, and a set of Python ints costs
-            # tens of bytes apiece, so the intersection and both sorted lists
-            # were hundreds of megabytes per tensor and minutes of wall clock.
-            # The same three operations are one unique and two searchsorted.
-            _old_uniq = old.reshape(-1).to(torch.long).unique()
-            _nw_uniq = nw.reshape(-1).to(torch.long).unique()
-            _is_kept = torch.isin(_nw_uniq, _old_uniq)
-            kept_idx = _nw_uniq[_is_kept]
-            grown_idx = _nw_uniq[~_is_kept]
-            fill = max(0, _old_uniq.numel() - kept_idx.numel())
-            final = torch.cat([kept_idx, grown_idx[:fill]])
-            _new_active[fname] = final
+            old = old.reshape(-1).to(torch.long)
+            vals = masters[fname].data.float()
+            entry = q_dict[fname]
+            if isinstance(entry, dict):
+                t = dequantize_4bit(entry["q"], entry["s"], entry["z"],
+                                    entry["shape"], group_size=128)
+            else:
+                t = dequantize_4bit(entry[0], entry[1], entry[2], entry[3],
+                                    group_size=128)
+            base = t.reshape(-1)
 
-            _old_vals = masters[fname].data.float()
-            _old_flat = old.reshape(-1).to(torch.long)
-            _keep_mask = torch.isin(final, _old_flat)
-            _kept_n += int(_keep_mask.sum().item())
-            _dropped_n += _old_flat.numel() - int(
-                torch.isin(_old_flat, final).sum().item())
-            _grown_n += int((~_keep_mask).sum().item())
+            cand = ranked.get(fname, old[:0])
+            cand = cand[~torch.isin(cand, old)]
+            n = min(int(round(old.numel() * RESELECT_DROP)), cand.numel())
+            # Drop the weights that moved least from the released model.
+            delta = (vals - base[old].float()).abs()
+            drop = torch.topk(delta, n, largest=False).indices
+            keep = torch.ones(old.numel(), dtype=torch.bool)
+            keep[drop] = False
+            grown = cand[:n]
 
-            _new_vals = torch.zeros(final.numel(), dtype=torch.float32)
-            _kept_pos = _keep_mask.nonzero(as_tuple=False).reshape(-1)
-            if _kept_pos.numel() > 0:
-                _all_idx = torch.zeros(
-                    int(_old_flat.max().item()) + 1, dtype=torch.long)
-                _all_idx[_old_flat] = torch.arange(
-                    _old_flat.numel(), dtype=torch.long)
-                _new_vals[_kept_pos] = _old_vals[_all_idx[final[_kept_pos]]]
-
-            _grow_pos = (~_keep_mask).nonzero(as_tuple=False).reshape(-1)
-            if _grow_pos.numel() > 0:
-                entry = q_dict[fname]
-                if isinstance(entry, dict) and 'q' in entry:
-                    t = dequantize_4bit(
-                        entry['q'], entry['s'], entry['z'], entry['shape'],
-                        group_size=128)
-                else:
-                    t = dequantize_4bit(
-                        entry[0], entry[1], entry[2], entry[3], group_size=128)
-                _new_vals[_grow_pos] = t.reshape(-1)[final[_grow_pos]].float()
-                del t
+            _new_active[fname] = torch.cat([old[keep], grown])
             _new_masters[fname] = torch.nn.Parameter(
-                _new_vals, requires_grad=False)
+                torch.cat([vals[keep], base[grown].float()]),
+                requires_grad=False)
+            # A dropped weight goes back to its released value, so the model
+            # being trained stays identical to what the checkpoint holds.
+            if USE_RESIDENT and n:
+                cache.apply_resident_overlays(
+                    {fname: old[drop]},
+                    {fname: torch.nn.Parameter(base[old[drop]].float(),
+                                               requires_grad=False)})
+            _kept_n += int(keep.sum())
+            _dropped_n += n
+            _grown_n += n
+            del t, base
 
         active_idx = _new_active
         masters = _new_masters
@@ -2150,6 +2102,10 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
               f"grown={_grown_n:,} active={_ta:,} "
               f"({100*_ta/max(_te,1):.4f}%) in {time.time()-t0:.0f}s",
               flush=True)
+    # The starting point every later number is compared with.
+    if config.eval_every > 0 and eval_samples and resume_ckpt is None:
+        _report_eval(0)
+
     for step in range(start_step, STEPS + 1):
         t_step = time.time()
 
@@ -2159,6 +2115,10 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
             progress = (step - max(1, int(STEPS * 0.05))) / max(1, STEPS - max(1, int(STEPS * 0.05)))
             lr = LR_PEAK * 0.1 + LR_PEAK * 0.9 * 0.5 * (1 + math.cos(math.pi * progress))
         opt.lr = lr
+        if router_opt is not None:
+            # The router follows the same warmup and decay as the experts.
+            for _g in router_opt.param_groups:
+                _g["lr"] = ROUTER_LR * lr / LR_PEAK
 
         if RESELECT_EVERY > 0 and step > 1 and step % RESELECT_EVERY == 0:
             do_reselect(step)
@@ -2184,12 +2144,10 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
 
         denom = loss_scale * ACCUM
         cg = {n: v / denom for n, v in sparse_store.compact.items()}
-        # Router grads were captured by autograd in the re-backward pass and
-        # are already divided by loss_scale there, so unscale by the
-        # accumulation factor only (same treatment as the root train.py).
+        # Router grads come from the same scaled backward as the experts.
         for p in router_params.values() if router_params else ():
             if p.grad is not None:
-                p.grad.data.div_(ACCUM)
+                p.grad.data.div_(denom)
         finite = all(torch.isfinite(v).all().item() for v in cg.values())
         if router_params:
             finite = finite and all(
@@ -2213,7 +2171,6 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
         losses.append(step_loss)
 
         dt = time.time() - t_step
-        100.0 * step / STEPS
         eta_h = (STEPS - step) * dt / 3600
         tok_s = ACCUM * MICROBATCH * SEQ / dt
 
@@ -2228,14 +2185,7 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
         # out at step 400. The evaluation runs after the step has been applied,
         # so it reflects the current weights.
         if config.eval_every > 0 and step % config.eval_every == 0 and eval_samples:
-            print(f"  [eval {step}] running...", flush=True)
-            _pp = _eval_ppl(eval_samples)
-            if _pp is not None:
-                evals.append((step, _pp))
-                print(f"  [eval {step}] ppl={_pp:.2f}", flush=True)
-                if LOG_PATH:
-                    with open(LOG_PATH, "a", encoding="utf-8") as f:
-                        f.write(json.dumps({"step": step, "eval_ppl": round(_pp, 4)}) + "\n")
+            _report_eval(step)
 
         # --log-dir used to be accepted and then ignored, so a run left no
         # machine-readable trace of what it did. One JSON object per step,
@@ -2260,19 +2210,11 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
                  "save_every": config.save_every, "tag": config.tag},
                 step, losses, list(train_layers), metric=step_loss,
                 routers=router_params,
+                router_optimizer=router_opt.state_dict() if router_opt else None,
             )
             print(f"  >>> checkpoint saved: {ckpt_path}", flush=True)
 
-    # A run that is asked to produce a model has to leave behind the thing the
-    # model is built from. --save-every 0 means "not every N steps", and it also
-    # used to mean "never", so a long job with fewer writes finished training and
-    # left nothing to export from or resume.
-    #
-    # --export-hf belongs in this condition too, and not being in it meant
-    # `--export-hf out --save-every 5` trained for hours, wrote its periodic
-    # checkpoints, printed === Complete === and left no model and no message
-    # about the missing one. A flag that is accepted, stored in the config and
-    # never consulted is worse than a flag that does not exist.
+    # Always leave a checkpoint when an export was asked for, even with --save-every 0.
     if (config.export_path or config.export_hf_path
             or config.save_every == 0):
         final = os.path.join(config.checkpoint_dir, "sparse_final.pt")
@@ -2285,6 +2227,7 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
              "tag": config.tag},
             step, losses, list(train_layers), metric=step_loss,
             routers=router_params,
+            router_optimizer=router_opt.state_dict() if router_opt else None,
         )
         print(f"  >>> final checkpoint saved: {final}", flush=True)
 
@@ -2309,16 +2252,8 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
                     f"{type(e).__name__}: {e}"
                 ) from e
 
-    # A loss curve is evidence that something moved, not that anyone can tell.
-    # The question a person actually has after a fine-tune is what the model now
-    # says, and answering it meant reloading 17 GB of base weights in a second
-    # process. In here the model is already built and the trained values are
-    # already in the cache overlays, so the only thing missing was the call.
-    #
-    # The expert modules had their parameters cleared at load time and are
-    # refilled by forward pre-hooks from the quantized cache, which is exactly
-    # what makes a plain model(...) work here: the graph goes through the same
-    # path the training forward took, with the overlays already applied.
+    # Sample generation. The expert hooks and overlays are already in place, so a plain
+    # forward through the model uses the trained values.
     if config.generate_after:
         try:
             tokenizer = _get_tokenizer(config.model_path)

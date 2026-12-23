@@ -190,7 +190,7 @@ for mn,mod in model.named_modules():
                 hd=getattr(mod,"dim",getattr(mod,"head_dim",128))
                 base=getattr(mod,"base",1000000.0)
                 inv=1.0/(base**(torch.arange(0,hd,2,dtype=torch.float32)/hd))
-                mod._buffers[bn]=inv.to(dtype=torch.float16,device=device)
+                mod._buffers[bn]=inv.to(device=device)  # float32: fp16 is off by up to 0.09 rad
             else:
                 mod._buffers[bn]=torch.zeros(b.shape,dtype=torch.float16,device=device)
 
@@ -521,7 +521,7 @@ if USE_FROZEN_CACHE and DETACH_AT < 0:
 
 if USE_FROZEN_CACHE:
     from usaf.frozen_cache import build_frozen_cache, get_hidden
-    FROZEN_EVAL = os.environ.get("FROZEN_EVAL", "0") == "1"  # default: only train samples in cache
+    FROZEN_EVAL = os.environ.get("FROZEN_EVAL", "1") == "1"  # cache eval samples too
     _fc_n = FROZEN_CACHE_N if FROZEN_CACHE_N > 0 else len(train_samples)
     _fc_train = train_samples[:_fc_n]
     if FROZEN_EVAL:
@@ -537,7 +537,8 @@ if USE_FROZEN_CACHE:
     print(f"  Frozen cache built in {time.time()-_t:.0f}s")
     cache.clear_prefetch()
     _all_cached = (FROZEN_CACHE_N == 0 or len(_fc_train) >= len(train_samples))
-    if _all_cached:
+    # Freeing the frozen layers is only safe if nothing will need a full forward.
+    if _all_cached and FROZEN_EVAL:
         cache.free_frozen(DETACH_AT)
         cache._prefetch_disabled = True
         print(f"  RAM apos free_frozen: {ram():.1f}GB (todas amostras cacheadas)")
@@ -707,7 +708,8 @@ def do_reselect():
         cache.overlays[fname] = (aidx_flat, masters[fname])
     if USE_RESIDENT:
         cache.apply_resident_overlays(active_idx, masters)
-    opt = SparseAdam(masters, active_idx=active_idx, lr=lr, weight_decay=WD, compact_params=True)
+    opt.reselect(masters, active_idx)  # keeps the Adam moments of the kept weights
+    opt.lr = lr
     _ta = sum(i.numel() for i in active_idx.values())
     print(f"  [reselect] kept={_n_kept:,} dropped={_n_dropped:,} grown={_n_grown:,} "
           f"active={_ta:,} ({100*_ta/max(te,1):.4f}%) in {time.time()-_t:.0f}s", flush=True)
@@ -745,10 +747,6 @@ for step in range(start_step,STEPS+1):
     # eval before opt.step so GPU state is clean
     if step%EVAL_EVERY==0:
         cache.evict_all()
-        if _gate_opt is not None:
-            for p in _gate_params.values():
-                if p.grad is not None:
-                    p.grad = None
         import gc; gc.collect()
         print(f"  [eval {step:03d}] running...", flush=True)
         el,pp=eval_ppl(eval_samples,n=6)

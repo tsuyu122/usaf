@@ -115,6 +115,16 @@ pip install -e ".[dml]"
 python train.py
 ```
 
+## The `usaf` CLI
+
+`pip install -e .` also installs `usaf`, the maintained trainer (`usaf/train.py`); the root `train.py` is the older reference script.
+
+```bash
+usaf --model ibm-granite/granite-3.1-1b-a400m-base --dataset data.jsonl --cuda --steps 200 --eval-file eval.jsonl
+```
+
+`--selection random` trains a randomly chosen set of the same size, as a control for the gradient selection, and `--selection none` trains the router alone, with no expert weight. `python tools/baseline_lora.py` trains LoRA on the same layers with a matching budget, on the same data and metric. `usaf --help` lists every option. GraniteMoe has been run end to end on a tiny CPU test model; the tables below only report the runs that were measured.
+
 ## Using Your Own Model
 
 ### 1. Prepare a tokenized JSONL dataset

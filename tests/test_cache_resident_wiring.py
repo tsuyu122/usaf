@@ -13,10 +13,11 @@ released afterwards. Holding both it and the trainable layers resident is
 how make_resident's budget check skips the second one, which is a slowdown
 that looks like a hardware limit.
 """
+from pathlib import Path
 
 def _train_source() -> str:
     with open(
-        r"""C:\Users\hm\Projects\usaf\usaf\train.py""", encoding="""utf-8"""
+        Path(__file__).resolve().parent.parent / "usaf" / "train.py", encoding="""utf-8"""
     ) as f:
         return f.read()
 

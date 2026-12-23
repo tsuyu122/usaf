@@ -10,9 +10,10 @@ import os
 
 import pytest
 import torch
+from tests.tiny_moe import fixtures_dir
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FIXTURES = r"C:\Users\hm\Projects\e2e"
+FIXTURES = fixtures_dir()
 
 
 # --- TopKImportanceStore: the RigL selection that feeds every training step ---

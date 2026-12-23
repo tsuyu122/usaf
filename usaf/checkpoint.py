@@ -25,6 +25,7 @@ def save_sparse_checkpoint(
     train_layers: list[int],
     metric: float | None = None,
     routers: dict[str, Any] | None = None,
+    router_optimizer: dict[str, Any] | None = None,
 ) -> str:
     path = str(path)
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
@@ -41,6 +42,7 @@ def save_sparse_checkpoint(
                     for k, v in (routers or {}).items()},
         "masters": {k: v.detach().cpu() for k, v in masters.items()},
         "optimizer": optimizer_state,
+        "router_optimizer": router_optimizer,
     }
     torch.save(state, path)
     return path
