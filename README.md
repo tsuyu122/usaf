@@ -4,9 +4,9 @@
 
 Experimental sparse fine-tuning prototype for Mixture-of-Experts (MoE) models on consumer hardware.
 
-On the reference run (**Qwen3-30B-A3B**), the root `train.py` script trains **24,159,176 / 4,831,838,208** expert parameters (**0.50%**) plus the router on a single **12 GB AMD Radeon RX 6750 XT** via DirectML on Windows.
+On the reference run (**Qwen3-30B-A3B**), the run trained **24,159,176 / 4,831,838,208** expert parameters (**0.50%**) plus the router on a single **12 GB AMD Radeon RX 6750 XT** via DirectML on Windows.
 
-> **Scope note:** This is an **Alpha research prototype**, not a universal CLI. The reference 30B run came from the root `train.py` script using locally pre-quantized weights (`experts_q4.pt`). Currently only **Qwen3-MoE** is verified to run end-to-end.
+> **Scope note:** this is an **alpha research prototype**. The 30B runs below were made with an earlier script, `train.py`, which is now only in the git history; `usaf` is the maintained trainer. Other families have only been run on tiny random models.
 
 ---
 
@@ -30,7 +30,7 @@ Structural comparison only — no side-by-side benchmark against LoRA, QLoRA, Do
 
 ## Measured Runs
 
-### 1. DirectML Reference Run (`RX 6750 XT 12 GB`, root `train.py`)
+### 1. DirectML Reference Run (`RX 6750 XT 12 GB`)
 
 Numbers below are taken directly from [`logs/qwen3_12h_final.jsonl`](logs/qwen3_12h_final.jsonl) and [`logs/train_final.log`](logs/train_final.log):
 
@@ -84,12 +84,13 @@ A separate short benchmark on a single Tesla T4 (16 GB) is logged in [`benchmark
 
 ## Model Family Support (Actual Status)
 
-| Family | Quantize | Train | Current Status |
-|---|---|---|---|
-| **Qwen3-MoE** | Works | Works | Only family verified end-to-end (30B DirectML & T4 runs via root `train.py`) |
-| **Mixtral** | Fails | — | `block_sparse_moe.experts.N.w1/w2/w3` layout is not yet handled by the quantizer |
-| **OLMoE** | Works | Fails | `olmoe_dml.py` does not implement `_grad_capture` |
-| **DeepSeek-V3 / MoE** | Fails | — | Dense leading layers (`first_k_dense_replace`) are not yet supported |
+| Family | Quantize and train | What was run |
+|---|---|---|
+| **Qwen3-MoE** | Works | 30B runs (DirectML and T4) and the tiny-model test |
+| **Mixtral** | Works | tiny-model test |
+| **OLMoE** | Works | tiny-model test |
+| **DeepSeek-V3** | Works | tiny-model test, dense first layer included |
+| **GraniteMoe** | Works | tiny-model test |
 
 ## Backend Status
 
@@ -110,14 +111,16 @@ pip install -e .
 pip install -e ".[dml]"
 ```
 
-```bash
-# Reference DirectML / CPU-fallback runner (requires pre-quantized experts_q4.pt)
-python train.py
-```
-
 ## The `usaf` CLI
 
-`pip install -e .` also installs `usaf`, the maintained trainer (`usaf/train.py`); the root `train.py` is the older reference script.
+`pip install -e .` installs `usaf`, the trainer (`usaf/train.py`). Three commands take a MoE model from download to exported weights:
+
+```bash
+python -m usaf.quantize --model ibm-granite/granite-3.1-1b-a400m-base --out q4
+usaf --model ibm-granite/granite-3.1-1b-a400m-base --quant-path q4/experts_q4.pt --dataset data.jsonl --cuda --steps 200 --export-hf out
+```
+
+Qwen3-MoE, OLMoE, Mixtral, DeepSeek-V3 and GraniteMoe are each quantized and trained on a tiny random model in `tests/test_families_e2e.py`. That shows the command line runs on them, not what they learn at full size.
 
 ```bash
 usaf --model ibm-granite/granite-3.1-1b-a400m-base --dataset data.jsonl --cuda --steps 200 --eval-file eval.jsonl
@@ -135,35 +138,19 @@ Each line must contain `input_ids` and `labels` of equal length. **Do not pre-sh
 {"input_ids": [1, 2, 3, ...], "labels": [1, 2, 3, ...]}
 ```
 
-### 2. Quantize expert weights
+### 2. Quantize the expert weights
 
-USAF uses its own asymmetric per-group (128) 4-bit packing with fp16 scales and zero-points (`usaf/quantization.py`). Use `quantize_4bit(weights, group_size=128)` for each `gate_up_proj` and `down_proj` tensor and save the dictionary as `experts_q4.pt` inside `QUANT_PATH`.
+```bash
+python -m usaf.quantize --model <folder or HF id> --out q4
+```
 
-### 3. Configure via environment variables
+This writes `q4/experts_q4.pt`: USAF's asymmetric per-group (128) 4-bit packing with fp16 scales and zero-points (`usaf/quantization.py`).
 
-| Variable | Default | Description |
-|---|---|---|
-| `SRC_MODEL` | `Qwen3-30B-A3B` | Base model directory or HF id |
-| `QUANT_PATH` | `checkpoints/<SRC>_q4` | Directory containing `experts_q4.pt` |
-| `DATASET_PATH` | `data/train_dataset_12h.jsonl` | Training JSONL path |
-| `HELDOUT_PATH` | `data/eval_heldout_12h.jsonl` | Held-out eval JSONL path |
-| `TRAIN_FROM` | `40` | First trainable layer (clamped to model depth) |
-| `FRAC` | `0.005` | Active expert weight fraction (0.5%) |
-| `STEPS` | `180` | Total training steps |
-| `EPOCHS` | `0` | If > 0, recompute `STEPS` from dataset size |
-| `MICROBATCH` | `4` | Sequences per micro-batch |
-| `ACCUM` | `1` | Gradient accumulation steps |
-| `LR_PEAK` | `2e-4` | Peak learning rate (cosine decay) |
-| `RESELECT_EVERY` | `50` | RigL reselection period (steps) |
-| `RESELECT_DROP` | `0.1` | Fraction of active elements eligible to swap |
-| `EVAL_EVERY` | `15` | Eval period (steps; reference run used `30`) |
-| `SKIP_FINAL_EVAL` | `0` | Set `1` to skip final eval |
-| `USE_CUDA` | `0` | Set `1` for NVIDIA CUDA |
-| `USE_AMP` | `1` | cuDNN benchmark + TF32 (CUDA only) |
-| `USE_MULTI_GPU` | `1` | DataParallel (CUDA only) |
-| `USE_VK` | `0` | Optional Vulkan Q/K/V projection path |
-| `USE_VK_DEQUANT` | `0` | Optional Vulkan dequant (off by default) |
-| `FROZEN_CACHE_N` | `0` | Number of samples to cache (`0` = all) |
+### 3. Train
+
+```bash
+usaf --model <folder or HF id> --quant-path q4/experts_q4.pt --dataset data.jsonl --steps 200
+```
 
 ### Optional: building the Vulkan kernels
 
@@ -179,7 +166,6 @@ PYTHONPATH=build/Release python -m pytest tests/test_vulkan_kernels.py -q
 
 ## Known Limitations & Testing Notes
 
-- Several test files under `tests/` still reference hardcoded local Windows paths (`C:\Users\hm\Projects\...`) and are skipped or fail outside the original workstation.
 - No controlled comparison exists yet against LoRA, QLoRA, DoRA, router-only, or random-selection 0.5% baselines on the same task/GPU/seed.
 - `torch-directml` compatibility depends on older PyTorch versions.
 

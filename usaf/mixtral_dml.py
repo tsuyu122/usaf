@@ -69,11 +69,11 @@ def dml_mixtral_experts_forward(
                 return _hook
 
     for ei in range(self.num_experts):
-        wg = gup[ei].detach()
-        wd = dwn[ei].detach()
+        # Without a capture the gradient flows to the parameters as usual.
+        wg, wd = gup[ei], dwn[ei]
         if capture:
-            wg.requires_grad_(True)
-            wd.requires_grad_(True)
+            wg = wg.detach().requires_grad_(True)
+            wd = wd.detach().requires_grad_(True)
             wg.register_hook(_make_hook(prefix + ".gate_up_proj", gup.shape, ei))
             wd.register_hook(_make_hook(prefix + ".down_proj", dwn.shape, ei))
 
@@ -120,6 +120,19 @@ def unpatch_mixtral_for_dml():
             cls.forward = cls._usaf_original
             del cls._usaf_original
     return modeling_mixtral
+
+
+def patch_deepseek_v3_experts():
+    """Give DeepSeek-V3's experts the capturing forward; its router and shared experts stay.
+
+    The fused layout is the same as Mixtral's, so is the expert loop.
+    """
+    from transformers.models.deepseek_v3 import modeling_deepseek_v3
+    cls = modeling_deepseek_v3.DeepseekV3Experts
+    if not hasattr(cls, "_usaf_original"):
+        cls._usaf_original = cls.forward
+    cls.forward = dml_mixtral_experts_forward
+    return modeling_deepseek_v3
 
 
 def patch_mixtral_for_dml():

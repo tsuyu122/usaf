@@ -112,6 +112,15 @@ def collect_expert_tensors(cfg, patterns=None) -> dict:
         g = read(gates)
         u = read(ups)
         d = read(downs)
+        if len(g) != n_experts:
+            # Mixtral checkpoints keep their original names: w1 is the gate
+            # projection, w3 the up projection and w2 the down projection.
+            old = f'model.layers.{li}.block_sparse_moe.experts'
+            found = [read([f'{old}.{e}.{w}.weight' for e in range(n_experts)])
+                     for w in ('w1', 'w3', 'w2')]
+            g, u, d = ({name: value for name, value in zip(names_, found_.values())}
+                       if len(found_) == n_experts else {}
+                       for names_, found_ in zip((gates, ups, downs), found))
         if len(g) != n_experts or len(u) != n_experts:
             raise SystemExit(
                 f'cannot find the expert weights of layer {li} in either the '

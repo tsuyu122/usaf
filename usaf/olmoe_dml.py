@@ -2,51 +2,15 @@
 
 Avoids scatter-based ops (one_hot, topk, index_add/index_select) that trigger
 DML "partially modified dimensions" errors by using dense masked computation.
+
+OLMoE's experts have the same fused layout as Mixtral's (gate_up_proj and
+down_proj, one row per expert), so the expert loop, including the sparse
+gradient capture, is the Mixtral one. Only the router differs.
 """
 import torch
 import torch.nn.functional as F
 
-from usaf.utils import dense_router_weights
-
-
-def dml_experts_forward(
-    self,
-    hidden_states: torch.Tensor,
-    top_k_index: torch.Tensor | None = None,
-    top_k_weights: torch.Tensor | None = None,
-    *,
-    dense_weights: torch.Tensor | None = None,
-) -> torch.Tensor:
-    """Dense-masked experts forward. weights: [N, E] (router weight, 0 outside top-k).
-
-    CRITICAL (fp16 overflow): Each expert computes output for ALL tokens and
-    multiplies by weight w (0 outside top-k). With real weights (trained in bf16),
-    raw expert output can overflow fp16 (max 65504) -> inf; inf * 0 = NaN, which
-    contaminates logits and zeroes gradients (loss becomes ln(vocab)). bf16 does
-    not overflow, fp16 does. Solution: run expert math in fp32 (huge range, no
-    overflow). Tensors here are small ([N, hidden], N=tokens), so fp32 cost is low.
-    """
-    hs32 = hidden_states.float()
-    final = torch.zeros_like(hs32)
-    if dense_weights is not None:
-        weights = dense_weights
-    else:
-        weights = dense_router_weights(
-            top_k_index, top_k_weights, self.num_experts,
-            skip_index=getattr(self, "num_experts", None),
-        )
-    weights_t = weights.t().contiguous()
-
-    for expert_idx in range(self.num_experts):
-        w = weights_t[expert_idx].float()
-        gu = F.linear(hs32, self.gate_up_proj[expert_idx].float())
-        gate, up = gu.chunk(2, dim=-1)
-        current = self.act_fn(gate) * up
-        current = F.linear(current, self.down_proj[expert_idx].float())
-        current = current * w.unsqueeze(-1)
-        final += current
-
-    return final.to(hidden_states.dtype)
+from usaf.mixtral_dml import dml_mixtral_experts_forward as dml_experts_forward
 
 
 def dml_moe_block_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:

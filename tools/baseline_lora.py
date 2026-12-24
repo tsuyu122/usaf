@@ -10,6 +10,7 @@ import argparse
 import json
 import math
 import os
+import random
 
 import torch
 from torch import nn
@@ -103,12 +104,15 @@ def main(argv=None):
     p.add_argument("--train-from", type=int, default=0)
     p.add_argument("--log-dir", default="logs")
     p.add_argument("--tag", default="lora")
+    p.add_argument("--seed", type=int, default=0, help="seed of the data order and of the adapters")
     p.add_argument("--cuda", action="store_true")
     args = p.parse_args(argv)
 
-    torch.manual_seed(0)
+    torch.manual_seed(args.seed)
     device = torch.device("cuda" if args.cuda else "cpu")
     train = _load_dataset(args.dataset, args.seq_len)[0]
+    if args.seed:  # the same order usaf.train uses for this seed
+        random.Random(args.seed).shuffle(train)
     evaluation = _load_eval_file(args.eval_file, args.seq_len)
     model = AutoModelForCausalLM.from_pretrained(
         args.model, dtype=torch.float16 if args.cuda else torch.float32).to(device)

@@ -144,7 +144,7 @@ def build_parser():
                         "control for an experiment: same count, no reselection; "
                         "none trains the router alone")
     p.add_argument("--seed", type=int, default=0,
-                   help="Seed of the random selection")
+                   help="Seed of the data order and of the random selection")
     p.add_argument("--eval-file", type=str, default="",
                    help="JSONL used for --eval-every, all of it, instead of "
                         "the few samples split off the dataset")
@@ -309,7 +309,7 @@ def setup_device(config: TrainConfig) -> tuple[torch.device, int, object]:
     # class and the router API differ, even though from transformers>=4.53
     # they all share the fused gate_up_proj/down_proj layout.
     from usaf.granite_dml import patch_granite_for_dml
-    from usaf.mixtral_dml import patch_mixtral_for_dml
+    from usaf.mixtral_dml import patch_deepseek_v3_experts, patch_mixtral_for_dml
     from usaf.olmoe_dml import patch_olmoe_for_dml
     from usaf.qwen3moe_dml import patch_qwen3moe_for_dml
     from usaf.zaya_dml import patch_zaya_for_dml
@@ -317,6 +317,7 @@ def setup_device(config: TrainConfig) -> tuple[torch.device, int, object]:
     patch_qwen3moe_for_dml()
     patch_olmoe_for_dml()
     patch_mixtral_for_dml()
+    patch_deepseek_v3_experts()
     # ZAYA defines its own ZayaExperts, with no inheritance from Qwen3MoeExperts,
     # so the three patches above do not reach it. Without this the sparse capture
     # never fires, select() returns nothing, and the run trains only the
@@ -431,6 +432,8 @@ def main(args=None):
     print(f"\nDataset: {config.dataset_path}")
     train_samples, eval_samples, heldout_samples = _load_dataset(
         config.dataset_path, config.seq_len)
+    if config.seed:  # another data order; seed 0 keeps the dataset's own
+        random.Random(config.seed).shuffle(train_samples)
     if config.eval_file:
         eval_samples = _load_eval_file(config.eval_file, config.seq_len)
         print(f"  Evaluation: {len(eval_samples)} samples from {config.eval_file}")
@@ -488,7 +491,7 @@ def main(args=None):
         _patterns = get_param_patterns(moe_cfg)
         _train_names = []
         for _li in sorted(_layers):
-            _train_names.extend(_patterns[_li])
+            _train_names.extend(_patterns.get(_li, []))  # dense layers have none
 
         def _q_shape(fn):
             e = _q_dict[fn]
@@ -985,7 +988,7 @@ def _expert_module_names(moe_cfg) -> set[str]:
     never matched architectures whose experts live under a different path,
     silently leaving the forward hooks uninstalled.
     """
-    return {moe_cfg.expert_prefix.format(i=i) for i in range(moe_cfg.num_layers)}
+    return {moe_cfg.expert_prefix.format(i=i) for i in getattr(moe_cfg, 'moe_layers', range(moe_cfg.num_layers))}
 
 
 def _resolve_module_name(disk_name: str, mp: dict) -> str:
@@ -1005,6 +1008,10 @@ def _resolve_module_name(disk_name: str, mp: dict) -> str:
     """
     if disk_name in mp:
         return disk_name
+    # Mixtral files keep the router under block_sparse_moe, the module is mlp
+    renamed = disk_name.replace(".block_sparse_moe.", ".mlp.")
+    if renamed in mp:
+        return renamed
     return _loaded_router_name(disk_name)
 
 
@@ -1470,7 +1477,7 @@ def _load_model(config: TrainConfig, moe_cfg, device: torch.device,
     # module is one.
     _expert_tensor_names = {
         f"{moe_cfg.expert_prefix.format(i=li)}.{pn}"
-        for li in range(moe_cfg.num_layers)
+        for li in moe_cfg.moe_layers
         for pn in moe_cfg.expert_param_names
     }
     mp = dict(model.named_parameters())
@@ -1556,7 +1563,7 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
     # module is one.
     _expert_tensor_names = {
         f"{moe_cfg.expert_prefix.format(i=li)}.{pn}"
-        for li in range(moe_cfg.num_layers)
+        for li in moe_cfg.moe_layers
         for pn in moe_cfg.expert_param_names
     }
     DETACH_AT = min(train_layers) - 1
@@ -2136,7 +2143,7 @@ def _run_training(config, moe_cfg, model, cache, q_dict, device, scaler,
                 mb.append(train_samples[si % len(train_samples)])
                 si += 1
                 if si % len(train_samples) == 0:
-                    random.shuffle(train_samples)
+                    random.Random(config.seed).shuffle(train_samples)
             lv = fwd_bwd(mb, zero_store=False)
             step_loss += lv
 

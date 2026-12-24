@@ -24,6 +24,8 @@ class MoEConfig:
     expert_intermediate: int = 0
     is_moe: bool = False
 
+    # layers with an ordinary MLP and no experts, as in the first layers of DeepSeek-V3
+    dense_layers: tuple[int, ...] = ()
     expert_prefix: str = ""
     expert_param_names: list[str] = field(default_factory=lambda: ["gate_up_proj", "down_proj"])
     router_path: str = ""
@@ -33,6 +35,11 @@ class MoEConfig:
     estimated_vram_gb: float = 0
     estimated_per_layer_gb: float = 0
     estimated_system_ram_gb: float = 0
+
+    @property
+    def moe_layers(self) -> list[int]:
+        """Indices of the layers that have experts."""
+        return [i for i in range(self.num_layers) if i not in self.dense_layers]
 
 
 def detect_model(model_path: str, vram_gb: float = 0, system_ram_gb: float = 0) -> MoEConfig:
@@ -103,6 +110,9 @@ def detect_model(model_path: str, vram_gb: float = 0, system_ram_gb: float = 0) 
     config.num_experts_per_tok = _detect_experts_per_tok(cfg)
     config.expert_intermediate = _detect_expert_intermediate(cfg)
     config.is_moe = config.num_experts > 0
+    config.dense_layers = tuple(sorted(
+        set(range(getattr(cfg, "first_k_dense_replace", 0) or 0))
+        | set(getattr(cfg, "mlp_only_layers", None) or ())))
 
     if not config.is_moe:
         return config
@@ -433,7 +443,7 @@ def get_param_patterns(config: MoEConfig) -> dict[str, list[str]]:
         Dict mapping layer_index -> list of full parameter names for sparse training.
     """
     patterns = {}
-    for li in range(config.num_layers):
+    for li in config.moe_layers:
         prefix = config.expert_prefix.format(i=li)
         names = [f"{prefix}.{pn}" for pn in config.expert_param_names]
         patterns[li] = names
@@ -591,7 +601,7 @@ def resolve_expert_layout(model, cfg: MoEConfig) -> MoEConfig:
         if not names or not (names & params):
             continue
         ordered = []
-        head = cand.format(i=0)
+        head = cand.format(i=cfg.moe_layers[0])
         for pn in cfg.expert_param_names:
             # The name relative to the prefix. Taking only the last component
             # would turn input_linear.weight into weight, which names a tensor
