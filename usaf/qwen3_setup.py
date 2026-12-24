@@ -1,8 +1,6 @@
-"""Setup compartilhado do Qwen3-30B-A3B com streaming quantizado (DML).
+"""Shared setup of Qwen3-30B-A3B with quantized expert streaming (DirectML), for inference and scoring.
 
-Extraído de train_qwen3_12h.py para reuso em scripts de avaliação
-(eval_bugfix_score.py). O caminho de treino mantém sua própria cópia
-validada — este helper é para inferência/scoring.
+The training path keeps its own validated copy.
 """
 import os
 
