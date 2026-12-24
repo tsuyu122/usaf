@@ -27,9 +27,7 @@ So the fine-tune did not degrade the model it came from. The one measurable
 difference is on the factual probes - four of nine for both, the same four - and
 the other is that the refusal now ends.
 
-## Not measured
+## Scope
 
-The ablit dataset never ran. Every Kaggle account this project has is either out
-of weekly GPU quota - thirty hours each - or reserved for official submissions, or
-carries a zero-length credential. It is the same recipe waiting for a quota, not
-an untried recipe.
+This page covers the run on the harmful-behaviours file. The second dataset is
+measured in [both_datasets.md](both_datasets.md).
