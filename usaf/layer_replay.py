@@ -1,6 +1,7 @@
 """Running decoder layers one at a time: rotary, adapters and output scaling."""
-import torch
 import warnings
+
+import torch
 
 
 def _rebuild_inv_freq(rotary_mod, cfg, layer_type: str | None = None) -> torch.Tensor:

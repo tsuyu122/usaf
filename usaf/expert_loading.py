@@ -1,17 +1,18 @@
 """Finding the expert modules and loading everything else onto the model."""
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-from pathlib import Path
-from usaf.model_factory import _loaded_router_name
-from usaf.place import _clear
-from usaf.place import _place
-from usaf.utils import resolve_dtype
 import os
+from pathlib import Path
+from typing import TYPE_CHECKING
+
 import torch
 import torch.nn as nn
+
 from usaf.layer_replay import _rebuild_inv_freq
+from usaf.model_factory import _loaded_router_name
+from usaf.place import _clear, _place
 from usaf.train_data import _validate_quant_weights
+from usaf.utils import resolve_dtype
 
 if TYPE_CHECKING:
     from usaf.train import TrainConfig

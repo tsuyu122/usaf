@@ -15,26 +15,12 @@ import os
 import random
 import sys
 import time
-import warnings
 from dataclasses import dataclass
-from pathlib import Path
 
 import psutil
 import torch
 import torch.nn as nn
 
-from usaf.model_factory import _loaded_router_name
-from usaf.place import _clear, _place
-from usaf.utils import resolve_dtype
-from usaf.train_data import (  # noqa: F401  (re-exported)
-    _apply_resume_overlays,
-    _check_resume_path,
-    _load_dataset,
-    _load_eval_file,
-    _resolve_quant_path,
-    _restore_routers,
-    _validate_quant_weights,
-)
 from usaf.expert_loading import (  # noqa: F401  (re-exported)
     _expert_module_names,
     _expert_modules_by_name,
@@ -54,6 +40,15 @@ from usaf.layer_replay import (  # noqa: F401  (re-exported)
     logits_scaling,
     scaled_embedding,
     scaled_logits,
+)
+from usaf.train_data import (  # noqa: F401  (re-exported)
+    _apply_resume_overlays,
+    _check_resume_path,
+    _load_dataset,
+    _load_eval_file,
+    _resolve_quant_path,
+    _restore_routers,
+    _validate_quant_weights,
 )
 
 
