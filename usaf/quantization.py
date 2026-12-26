@@ -112,7 +112,7 @@ def dequantize_4bit(
     high = (raw >> 4) & 0x0F
     del raw
 
-    interleaved = torch.empty((num_groups, packed_half * 2), dtype=torch.uint8)
+    interleaved = torch.empty((num_groups, packed_half * 2), dtype=torch.uint8, device=q_int4.device)
     interleaved[:, 0::2] = low
     interleaved[:, 1::2] = high
     del low, high

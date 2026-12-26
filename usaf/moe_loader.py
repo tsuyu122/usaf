@@ -334,6 +334,14 @@ class QuantizedExpertCache:
             for pname, t in gpu_params.items()
         }
 
+    def _unpack(self, q, s, z, shape) -> torch.Tensor:
+        """4-bit to fp16, returned on the CPU. The work is done on the GPU when there
+        is a CUDA one: unpacking is the slow part of a step on a machine with few cores."""
+        device = torch.device(self._device)
+        if device.type == "cuda":
+            q, s, z = q.to(device), s.to(device), z.to(device)
+        return dequantize_4bit(q, s, z, shape, group_size=self._group_size).cpu()
+
     def _dequant_cpu(self, expert_module_name: str,
                     only: set[str] | None = None) -> dict[str, torch.Tensor]:
         """Dequantize an expert module's params to CPU fp16 (overlay applied).
@@ -365,15 +373,9 @@ class QuantizedExpertCache:
                 shape = entry[3] if isinstance(entry, tuple) else entry["shape"]
                 t = torch.from_numpy(np.ascontiguousarray(raw.view(np.float16))).reshape(shape)
             elif isinstance(entry, dict) and "q" in entry:
-                t = dequantize_4bit(
-                    entry["q"], entry["s"], entry["z"], entry["shape"],
-                    group_size=self._group_size,
-                )
+                t = self._unpack(entry["q"], entry["s"], entry["z"], entry["shape"])
             elif isinstance(entry, tuple) and len(entry) == 4:
-                t = dequantize_4bit(
-                    entry[0], entry[1], entry[2], entry[3],
-                    group_size=self._group_size,
-                )
+                t = self._unpack(entry[0], entry[1], entry[2], entry[3])
             elif isinstance(entry, torch.Tensor):
                 t = entry.to(torch.float16)
             else:
