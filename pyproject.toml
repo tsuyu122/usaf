@@ -10,7 +10,7 @@ readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.10"
 authors = [
-    { name = "USAF Team" },
+    { name = "tsuyu122" },
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -75,7 +75,7 @@ filterwarnings = [
 ]
 
 [tool.ruff]
-target-version = "py311"
+target-version = "py310"
 line-length = 120
 indent-width = 4
 
@@ -103,7 +103,7 @@ ignore = ["E501"]
 "tests/*" = ["E402"]
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.10"
 strict = false
 ignore_missing_imports = true
 warn_unused_configs = true
