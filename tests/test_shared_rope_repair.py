@@ -8,7 +8,7 @@ SRC = pathlib.Path(__file__).resolve().parent.parent / "usaf"
 def _guess_calls():
     """Find getattr(mod, "dim", ...) in code, not in the comments about it."""
     hits = []
-    for path in sorted(SRC.glob("*.py")):
+    for path in sorted(SRC.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
@@ -34,6 +34,6 @@ def test_no_module_guesses_the_rotary_dimension():
 
 
 def test_the_streaming_helper_calls_the_shared_repair():
-    src = (SRC / "qwen3_setup.py").read_text(encoding="utf-8")
+    src = (SRC / "experimental" / "qwen3_setup.py").read_text(encoding="utf-8")
     assert "materialize_meta_tensors(" in src
 

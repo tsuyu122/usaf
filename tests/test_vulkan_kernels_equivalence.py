@@ -13,7 +13,7 @@ tolerances are ~1e-2 relative rather than exact.
 import pytest
 import torch
 
-vkl = pytest.importorskip("usaf.qwen3_layer_vk")
+vkl = pytest.importorskip("usaf.experimental.qwen3_layer_vk")
 
 pytestmark = pytest.mark.skipif(not getattr(vkl, "HAS_VK", False),
                                 reason="Vulkan module not built")

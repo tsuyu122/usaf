@@ -42,7 +42,7 @@ def build_activation_cache(config, replay, train_samples, eval_samples, eval_max
     })
     _cache_layers = [i for i in _cache_layers if i <= detach_at]
     if _cache_layers:
-        print(f"  residentizando {len(_cache_layers)} camadas do cache ",
+        print(f"  Making {len(_cache_layers)} frozen layers resident for the cache build",
               flush=True)
         cache.make_resident(_cache_layers)
         cache._prefetch_disabled = True
@@ -71,5 +71,5 @@ def build_activation_cache(config, replay, train_samples, eval_samples, eval_max
                 cache.evict_all()
             cache.free_frozen(detach_at)
         cache._prefetch_disabled = False
-        print("  resident mantida ate o importance pass", flush=True)
+        print("  Resident set kept until the importance pass", flush=True)
     return _cache_layers

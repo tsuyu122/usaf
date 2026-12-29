@@ -25,7 +25,7 @@ quietly producing a head count nobody asked for.
 import pytest
 import torch
 
-from usaf.qwen3_layer_vk import Qwen3LayerWeights
+from usaf.experimental.qwen3_layer_vk import Qwen3LayerWeights
 
 
 def _w(hidden, n_heads, n_kv, head_dim):

@@ -8,7 +8,7 @@ torch and is the half that decides whether a loaded model is the trained one.
 import pytest
 import torch
 
-from usaf.qwen3_setup import apply_checkpoint_overlays
+from usaf.experimental.qwen3_setup import apply_checkpoint_overlays
 
 
 class _Cache:

@@ -11,7 +11,7 @@ path, including the [B*S, out] layout the caller reshapes.
 import numpy as np
 import pytest
 
-vkl = pytest.importorskip("usaf.vk_layer")
+vkl = pytest.importorskip("usaf.experimental.vk_layer")
 
 pytestmark = pytest.mark.skipif(not getattr(vkl, "HAS_VK", False),
                                 reason="Vulkan module not built")

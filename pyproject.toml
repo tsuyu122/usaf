@@ -88,8 +88,8 @@ ignore = ["E501"]
 # They read as math, not as sloppy casing, in these numeric kernels.
 # N812: `import torch.nn.functional as F` is the alias every PyTorch codebase
 # uses; flagging it is noise.
-"usaf/qwen3_layer_vk.py" = ["N806", "N812", "N803"]
-"usaf/vk_layer.py" = ["N806", "N803", "E701", "E702"]
+"usaf/experimental/qwen3_layer_vk.py" = ["N806", "N812", "N803"]
+"usaf/experimental/vk_layer.py" = ["N806", "N803", "E701", "E702"]
 "usaf/frozen_cache.py" = ["N806"]
 "usaf/importance.py" = ["N806"]
 "usaf/*_dml.py" = ["N812"]

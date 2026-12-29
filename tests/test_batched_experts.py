@@ -21,7 +21,7 @@ import pytest
 import torch
 import torch.nn as nn
 
-from usaf.batched_experts import (
+from usaf.experimental.batched_experts import (
     batched_or_loop_forward,
     dml_qwen3_experts_forward_batched,
 )

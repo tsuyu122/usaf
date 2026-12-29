@@ -8,10 +8,10 @@ import torch
 from safetensors import safe_open
 from transformers import AutoConfig
 
-from .moe_loader import QuantizedExpertCache
-from .qwen3moe_dml import patch_qwen3moe_for_dml
-from .train import materialize_meta_tensors
-from .utils import get_dml_device
+from ..moe_loader import QuantizedExpertCache
+from ..qwen3moe_dml import patch_qwen3moe_for_dml
+from ..train import materialize_meta_tensors
+from ..utils import get_dml_device
 
 
 def load_qwen3_streaming(src: str, q4_dir: str, max_cached: int = 1):

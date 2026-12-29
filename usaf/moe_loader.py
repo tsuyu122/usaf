@@ -73,7 +73,7 @@ def _apply_overlay(t: torch.Tensor, idx: torch.Tensor, vals: torch.Tensor) -> to
         flat = t.reshape(-1)
         flat.scatter_(0, idx.reshape(-1).to(torch.long), vals.detach().reshape(-1).to(flat.dtype))
         return t
-    # a copia contigua e o que carrega o overlay, entao e ela que volta
+    # The contiguous copy carries the overlay, so it is the one returned.
     out = t.contiguous()
     out.reshape(-1).scatter_(0, idx.reshape(-1).to(torch.long), vals.detach().reshape(-1).to(out.dtype))
     return out

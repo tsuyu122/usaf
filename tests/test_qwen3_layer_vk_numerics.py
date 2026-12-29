@@ -14,7 +14,7 @@ import pytest
 import torch
 import torch.nn.functional as functional
 
-from usaf.qwen3_layer_vk import (
+from usaf.experimental.qwen3_layer_vk import (
     HAS_VK,
     Qwen3LayerWeights,
     qwen3_layer_forward_vk,

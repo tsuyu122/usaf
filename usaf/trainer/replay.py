@@ -35,7 +35,7 @@ class Replay:
         # replaying the stack without it trains a different function.
         mult = embedding_scale(model_cfg)
         if mult != 1.0:
-            print(f'  embedding_multiplier: {mult} (HF aplica antes da camada 0)')
+            print(f'  embedding_multiplier: {mult} (HF applies it before layer 0)')
         self.embedded = scaled_embedding(embed, model_cfg)
 
     def prelude(self, input_ids):

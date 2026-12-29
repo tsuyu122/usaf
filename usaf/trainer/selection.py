@@ -60,7 +60,7 @@ def initial_selection(config, replay, model, expert_modules, q_dict, shapes,
     if cache_layers:
         cache._resident.clear()
         cache._resident_active = False
-        print("  resident do cache liberada apos o importance pass", flush=True)
+        print("  Cache resident set released after the importance pass", flush=True)
     # An empty selection means the expert forward was not patched: the loss would still
     # fall while no expert weight trains, so stop.
     if not active_idx:

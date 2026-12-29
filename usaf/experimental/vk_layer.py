@@ -15,7 +15,7 @@ import numpy as np
 HAS_VK = False
 try:
     _vk_sdk = os.environ.get("VULKAN_SDK", "C:/VulkanSDK/1.4.341.1")
-    _vk_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'vulkan', 'build', 'Release')
+    _vk_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'vulkan', 'build', 'Release')
     sys.path.insert(0, _vk_path)
     os.add_dll_directory(os.path.join(_vk_sdk, 'Bin'))
     import usaf_vk

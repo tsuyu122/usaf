@@ -16,7 +16,7 @@ import torch
 import torch.nn.functional as F
 
 # Vulkan Python bindings — binary is in usaf/vulkan/build/Release/
-_vk_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "vulkan", "build", "Release"))
+_vk_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "vulkan", "build", "Release"))
 if _vk_path not in sys.path:
     sys.path.insert(0, _vk_path)
 # Ensure Vulkan runtime DLL is findable

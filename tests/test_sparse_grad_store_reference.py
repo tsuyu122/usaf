@@ -19,7 +19,7 @@ import pytest
 import torch
 import torch.nn as nn
 
-from usaf.batched_experts import batched_or_loop_forward
+from usaf.experimental.batched_experts import batched_or_loop_forward
 from usaf.moe_loader import SparseGradStore
 
 NEXP, HID, INTER, NTOK = 4, 8, 6, 5

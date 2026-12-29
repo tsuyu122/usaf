@@ -18,7 +18,7 @@ reference implementation would only make the test fail for arithmetic reasons.
 import numpy as np
 import pytest
 
-from usaf import vk_layer
+from usaf.experimental import vk_layer
 
 
 class FakeVk:
