@@ -13,7 +13,6 @@ import torch
 pytest.importorskip("transformers")
 
 from tests.tiny_moe import family_fixture  # noqa: E402
-
 from usaf.expert_loading import _load_model  # noqa: E402
 from usaf.model_factory import detect_model  # noqa: E402
 from usaf.train import TrainConfig  # noqa: E402
