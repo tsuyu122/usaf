@@ -13,10 +13,8 @@ from pathlib import Path
 
 
 def _train_source() -> str:
-    with open(
-        Path(__file__).resolve().parent.parent / "usaf" / "train.py", encoding="utf-8"
-    ) as f:
-        return f.read()
+    path = Path(__file__).resolve().parent.parent / "usaf" / "trainer" / "selection.py"
+    return path.read_text(encoding="utf-8")
 
 
 def test_a_non_empty_selection_passes_the_guard():
@@ -39,10 +37,10 @@ def test_the_trainer_really_contains_the_guard():
     """Guards drift out of the code they protect; this pins the rule in place."""
     src = _train_source()
     assert "the importance pass captured nothing" in src, (
-        "the empty-selection guard is gone from train.py"
+        "the empty-selection guard is gone from the trainer"
     )
     i_guard = src.find("the importance pass captured nothing")
-    i_select = src.find("active_idx = imp_store.select(FRAC)")
+    i_select = src.find("active_idx = imp_store.select(config.frac)")
     assert 0 <= i_select < i_guard, (
         "the guard has to sit after the selection it checks, not before it"
     )

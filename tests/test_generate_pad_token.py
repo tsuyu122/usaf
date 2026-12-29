@@ -63,7 +63,7 @@ def _train_and_capture(mp, tmp_path):
 
     mp.setattr(owner, "generate", spy)
     tok = AutoTokenizer.from_pretrained(MODEL)
-    mp.setattr("usaf.train._get_tokenizer", lambda *a, **k: _Tok0(tok))
+    mp.setattr("usaf.trainer.export._get_tokenizer", lambda *a, **k: _Tok0(tok))
 
     out = tmp_path / "o"
     out.mkdir(exist_ok=True)

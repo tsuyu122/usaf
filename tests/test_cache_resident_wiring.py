@@ -15,15 +15,13 @@ that looks like a hardware limit.
 """
 from pathlib import Path
 
-def _train_source() -> str:
-    with open(
-        Path(__file__).resolve().parent.parent / "usaf" / "train.py", encoding="""utf-8"""
-    ) as f:
-        return f.read()
+def _source(name: str) -> str:
+    path = Path(__file__).resolve().parent.parent / "usaf" / "trainer" / name
+    return path.read_text(encoding="utf-8")
 
 
 def test_the_cache_layers_are_built_resident():
-    src = _train_source()
+    src = _source("frozen.py")
     assert "cache.make_resident(_cache_layers)" in src, (
         "the frozen layers are still streamed once per sample"
     )
@@ -39,27 +37,31 @@ def test_the_resident_set_outlives_the_importance_pass():
     # the resident set. With it gone the module has no gate_up_proj and the run
     # dies with AttributeError - after an hour of cache building, on ZAYA, with
     # a log full of healthy progress lines and no hint of what went wrong.
-    src = _train_source()
-    assert "cache.make_resident(_cache_layers)" in src, (
+    frozen = _source("frozen.py")
+    assert "cache.make_resident(_cache_layers)" in frozen, (
         "the cache layers are never made resident, so the build streams instead"
     )
-    i_make = src.find("cache.make_resident(_cache_layers)")
-    i_free = src.find("cache.free_frozen(DETACH_AT)")
+    i_make = frozen.find("cache.make_resident(_cache_layers)")
+    i_free = frozen.find("cache.free_frozen(detach_at)")
     assert 0 <= i_make < i_free, (
         "it is freed before it is built, which does nothing at all"
     )
-    i_clear = src.find("cache._resident.clear()")
-    i_imp = src.find("imp_store = TopKImportanceStore")
+    assert "cache._resident.clear()" not in frozen
+    selection = _source("selection.py")
+    i_clear = selection.find("cache._resident.clear()")
+    i_imp = selection.find("imp_store = TopKImportanceStore")
     assert 0 <= i_imp < i_clear, (
         "the resident set is cleared before the importance pass reads it; "
         "the module loses its expert weights and raises AttributeError"
     )
-
+    # ...and the build runs before the selection that releases it.
+    loop = _source("loop.py")
+    assert 0 <= loop.find("= build_activation_cache(") < loop.find("= initial_selection(")
 
 def test_the_resident_set_is_released_only_after_the_importance_pass():
     # ...and it is still released. Keeping 11.7 GB for the whole run is how the
     # trainable layers' own resident set gets skipped for want of memory.
-    src = _train_source()
+    src = _source("selection.py")
     assert src.count("cache._resident.clear()") == 1, (
         "cleared zero times it is leaked; more than once is a second release "
         "point that the importance pass has already run through"
@@ -75,15 +77,15 @@ def test_the_resident_set_is_released_only_after_the_importance_pass():
 
 
 def test_the_trainable_resident_call_is_still_there():
-    src = _train_source()
+    src = _source("loop.py")
     assert "cache.make_resident(train_layers)" in src, (
         "the trainable layers lost their resident set"
     )
 
 
 def test_only_frozen_layers_are_made_resident_for_the_cache():
-    src = _train_source()
-    i_filter = src.find("if i <= DETACH_AT")
+    src = _source("frozen.py")
+    i_filter = src.find("if i <= detach_at")
     assert i_filter != -1, (
         "nothing bounds the cache resident set to the frozen layers, so it "
         "would cover all 40 and skip the trainable one"

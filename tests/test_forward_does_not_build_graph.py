@@ -1,7 +1,7 @@
 import ast
 from pathlib import Path
 
-TRAIN = Path(__file__).resolve().parents[1] / "usaf" / "train.py"
+TRAIN = Path(__file__).resolve().parents[1] / "usaf" / "trainer" / "replay.py"
 
 
 def _function(name):

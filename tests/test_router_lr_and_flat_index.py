@@ -102,12 +102,12 @@ def test_the_router_optimizer_is_built_with_that_rate():
     # here, against the source that does the wiring.
     import inspect
 
-    import usaf.train as train_module
-    src = inspect.getsource(train_module)
-    assert "lr=ROUTER_LR" in src
-    assert "ROUTER_LR = router_learning_rate(" in src
+    from usaf.trainer import loop
+    src = inspect.getsource(loop)
+    assert "lr=router_lr" in src
+    assert "router_lr = router_learning_rate(" in src
 
     # And the experts keep the full rate: a hundredth is for the gate only, and
     # quietly slowing both would turn this into a different run.
-    assert "SparseAdam(masters, active_idx=active_idx, lr=LR_PEAK" in src
+    assert "SparseAdam(masters, active_idx=active_idx, lr=config.lr_peak" in src
 

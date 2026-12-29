@@ -23,13 +23,11 @@ import pytest
 from pathlib import Path
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-TRAIN = ROOT / 'usaf' / 'train.py'
+TRAINER = [ROOT / 'usaf' / 'train.py', *sorted((ROOT / 'usaf' / 'trainer').glob('*.py'))]
 
-pytestmark = pytest.mark.skipif(not TRAIN.is_file(), reason='trainer absent')
-
-
-def _tree():
-    return ast.parse(TRAIN.read_text(encoding='utf-8'))
+def _nodes():
+    for path in TRAINER:
+        yield from ast.walk(ast.parse(path.read_text(encoding='utf-8')))
 
 
 def test_the_trainer_never_reads_an_attribute_off_the_wrapped_model():
@@ -41,7 +39,7 @@ def test_the_trainer_never_reads_an_attribute_off_the_wrapped_model():
         'load_state_dict', 'to', 'type', 'forward',
     }
     bad = set()
-    for node in ast.walk(_tree()):
+    for node in _nodes():
         if not isinstance(node, ast.Attribute):
             continue
         if not isinstance(node.value, ast.Name) or node.value.id != 'model':

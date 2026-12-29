@@ -36,8 +36,8 @@ def test_the_cache_is_built_with_that_key():
     # the same wiring half that let the embedding fix through once already.
     import inspect
 
-    import usaf.train as t
+    from usaf.trainer.frozen import build_activation_cache
 
-    src = inspect.getsource(t._run_training)
-    assert 'cache_source_key(config.model_path, model_cfg)' in src, (
+    src = inspect.getsource(build_activation_cache)
+    assert 'cache_source_key(config.model_path, replay.model_cfg)' in src, (
         'the cache is keyed on the path alone')

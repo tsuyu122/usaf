@@ -53,12 +53,12 @@ def test_the_replay_is_wired_to_the_scaling_embedding():
     # This is the half that was missing. Reverting the call site inside
     # _prelude left the rule correct and the run broken, and the two tests
     # above still passed, because neither of them reads the caller.
-    import usaf.train as t
+    from usaf.trainer.replay import Replay
 
-    src = inspect.getsource(t._run_training)
+    src = inspect.getsource(Replay)
     assert 'scaled_embedding(embed, model_cfg)' in src, (
         'the prelude does not go through scaled_embedding, so the multiplier'
         'is not applied and every layer sees an input worth 12 times less'
         'than the one the model was trained on')
-    assert 'hidden = embedded(input_ids)' in src, (
+    assert 'hidden = self.embedded(input_ids)' in src, (
         'the prelude calls something other than the scaled embedding')

@@ -75,9 +75,9 @@ def test_the_training_replay_is_wired_to_both():
     # Reverting either call site leaves the rules correct and the run broken, and
     # the tests above still pass, because none of them reads the caller. That is
     # the eighth time that has happened in this repository.
-    import usaf.train as t
+    from usaf.trainer.replay import Replay
 
-    src = inspect.getsource(t._run_training)
+    src = inspect.getsource(Replay)
     assert 'scaled_embedding(embed, model_cfg)' in src, 'prelude not scaled'
-    assert 'hidden = embedded(input_ids)' in src, 'prelude not the scaled embed'
-    assert 'scaled_logits(lm_head, model_cfg, hidden, norm_fn)' in src, 'loss not scaled'
+    assert 'hidden = self.embedded(input_ids)' in src, 'prelude not the scaled embed'
+    assert 'scaled_logits(self.lm_head, self.model_cfg, hidden, self.norm_fn)' in src, 'loss not scaled'
