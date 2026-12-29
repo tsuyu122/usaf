@@ -10,6 +10,10 @@ The evaluation script is [`tools/evaluate_refusal.py`](../../../tools/evaluate_r
 Raw run logs for these notes are not in the repository. Model outputs are quoted as produced,
 including the ones in Portuguese.
 
+These runs predate a fix to the trainer, which left the model in training mode. If the model
+config set `attention_dropout` (the Granite base model sets 0.1), they were trained with
+dropout active.
+
 Reading order:
 
 1. [Baseline](baseline_refusal.md): what the base model does before any training.
