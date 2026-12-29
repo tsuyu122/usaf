@@ -81,7 +81,6 @@ def generate_samples(config, model, device):
             return
         # DataParallel does not forward generate, so sample from the unwrapped model.
         gen_model = model.module if hasattr(model, "module") else model
-        gen_model.eval()
         for prompt in config.generate_after.split("||"):
             prompt = prompt.strip()
             if not prompt:
@@ -115,7 +114,6 @@ def generate_samples(config, model, device):
             print("-" * 66)
             print(tokenizer.decode(new, skip_special_tokens=True))
             print("=" * 66, flush=True)
-        gen_model.train()
     except Exception as err:  # noqa: BLE001
         print(f"\n[generate] failed: {type(err).__name__}: {err}",
               flush=True)

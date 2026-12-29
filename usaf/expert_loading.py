@@ -473,6 +473,11 @@ def _load_model(config: TrainConfig, moe_cfg, device: torch.device,
     cache = QuantizedExpertCache(q_dict, device, max_cached=1, group_size=128,
                                 expert_prefix=moe_cfg.expert_prefix)
 
+    # from_config leaves the model in training mode, and the trainer replays layers by
+    # hand: with dropout on, the frozen cache, the backward and the evaluation all
+    # see a different model. Gradients do not depend on the mode.
+    model.eval()
+
     _n_hooked = _install_expert_hooks(model, _expert_modules, cache)
     print(f'Expert modules: {_n_hooked} of {len(_expert_modules)} hooked,'
           f'over {moe_cfg.num_layers} layers')

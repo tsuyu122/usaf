@@ -13,10 +13,17 @@ First tagged version of the research prototype.
 - Controls: `--selection random`, `--selection none` and a LoRA baseline
   (`tools/baseline_lora.py`).
 
+### Fixed
+
+- The trainer now puts the model in eval mode. Models built with `from_config` start in
+  training mode, so with `attention_dropout` set (GraniteMoe: 0.1) the frozen cache, the
+  gradients and the evaluation perplexity were computed with random dropout. Qwen3-MoE
+  configs default to 0.
+
 ### Changes in this cleanup
 
 - The training loop moved from `usaf/train.py` into the `usaf/trainer/` package. The command
-  line and its results are unchanged; a few log messages that were in Portuguese are now in
+  line and its results are unchanged by the move; a few log messages that were in Portuguese are now in
   English.
 - Modules that no entry point uses moved to `usaf/experimental/`: `batched_experts`,
   `qwen3_layer_vk`, `vk_layer`, `qwen3_setup` and `demo_data`. Code that imported them needs
