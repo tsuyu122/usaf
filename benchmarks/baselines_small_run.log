@@ -1,0 +1,355 @@
+Raw output of benchmarks/baselines_small.py, one section per arm. Local paths are replaced
+with <model>, <work>, <repo> and python.
+
+================ usaf, seed 0 ================
+$ python <repo>\benchmarks\baselines_small.py --trainer --model <model> --quant-path <work>\q4\experts_q4.pt --selection importance --dataset <work>\train.jsonl --eval-file <work>\eval.jsonl --seq-len 128 --microbatch 2 --steps 40 --train-from 20 --lr 0.0002 --frac 0.005 --eval-every 20 --seed 0 --reselect-every 15 --save-every 80 --no-cuda --checkpoint-dir <work>\usaf-seed0\ck --log-dir <work>\usaf-seed0 --tag usaf
+============================================================
+USAF — Ultra Sparse Adaptive Fine-Tuning
+============================================================
+
+Model: <model>
+Architecture: 24 layers, H=1024, heads=16/8
+MoE: 32 experts, 8 active, intermediate=512
+Trainable: 4 layers (20-23)
+Param naming: model.layers.{i}.block_sparse_moe.experts -> ['gate_up_proj', 'down_proj']
+Router: .block_sparse_moe.router.weight
+  granite experts routed sparse: ['GraniteMoeExperts']
+
+Backend: CPU (DirectML was tried and is not available here)
+GPUs used: 1
+
+Dataset: <work>\train.jsonl
+  Evaluation: 16 samples from <work>\eval.jsonl
+Steps: 40, Batch: 2x1=2
+Tokens: 10,240
+Q4 weights: <work>\q4\experts_q4.pt
+
+Loading model... (trainable: 4 layers)
+Expert prefix: model.layers.{i}.block_sparse_moe.experts confirmed on the model
+Expert tensors: ['gate_up_proj', 'down_proj']
+  170 non-expert params loaded
+  tied lm_head.weight to the input embedding
+Expert modules: 24 of 24 hooked,over 24 layers
+
+Starting training...
+  Sparsity: 0.5%
+  RigL: every 15 steps
+  Log: <work>\usaf-seed0\train_usaf.jsonl
+  embedding_multiplier: 12.0 (HF applies it before layer 0)
+  Making 20 frozen layers resident for the cache build
+  frozen cache build 1/120
+  frozen cache build 26/120
+  frozen cache build 51/120
+  frozen cache build 76/120
+  frozen cache build 101/120
+  frozen cache build 120/120
+  frozen cache: salvo <work>\usaf-seed0\ck\frozen_cache_d19.npy ((120, 128, 1024), 0.03GB)
+  Frozen cache: layers 0..19 for 120 samples
+  Resident set kept until the importance pass
+Importance phase...
+  imp 1/8 | loss 2.5684 | 5s
+  imp 2/8 | loss 2.1543 | 11s
+  imp 3/8 | loss 2.2129 | 17s
+  imp 4/8 | loss 2.4355 | 23s
+  imp 5/8 | loss 1.1025 | 29s
+  imp 6/8 | loss 1.9102 | 36s
+  imp 7/8 | loss 2.0938 | 41s
+  imp 8/8 | loss 2.1172 | 48s
+  Cache resident set released after the importance pass
+Active: 1,006,632/201,326,592 (0.5000%)
+  Router gates: 4 params, 131,072 elements, SGD+momentum lr=2e-06, 100x lower than the experts
+Optimizer: 7.7MB
+
+=== Training (40 steps) ===
+
+  [eval 0] ppl=9.9146
+    1/40 | loss 2.3574 | 98 tok/s | LR 1.0e-04 | RAM 1.8G | ETA 0.0h
+    2/40 | loss 2.3145 | 102 tok/s | LR 2.0e-04 | RAM 1.9G | ETA 0.0h
+    3/40 | loss 1.4824 | 104 tok/s | LR 2.0e-04 | RAM 2.0G | ETA 0.0h
+    4/40 | loss 2.1035 | 101 tok/s | LR 2.0e-04 | RAM 1.9G | ETA 0.0h
+    5/40 | loss 1.7559 | 102 tok/s | LR 2.0e-04 | RAM 2.0G | ETA 0.0h
+    6/40 | loss 1.5322 | 102 tok/s | LR 2.0e-04 | RAM 2.0G | ETA 0.0h
+    7/40 | loss 2.8203 | 99 tok/s | LR 1.9e-04 | RAM 2.0G | ETA 0.0h
+    8/40 | loss 2.0566 | 102 tok/s | LR 1.9e-04 | RAM 1.9G | ETA 0.0h
+    9/40 | loss 2.7461 | 97 tok/s | LR 1.9e-04 | RAM 2.0G | ETA 0.0h
+   10/40 | loss 2.3379 | 102 tok/s | LR 1.8e-04 | RAM 1.9G | ETA 0.0h
+   11/40 | loss 2.1270 | 102 tok/s | LR 1.8e-04 | RAM 2.0G | ETA 0.0h
+   12/40 | loss 2.2402 | 104 tok/s | LR 1.7e-04 | RAM 2.0G | ETA 0.0h
+   13/40 | loss 2.4980 | 105 tok/s | LR 1.7e-04 | RAM 2.0G | ETA 0.0h
+   14/40 | loss 2.3965 | 104 tok/s | LR 1.6e-04 | RAM 2.0G | ETA 0.0h
+  [reselect step 15] dense importance pass...
+  [reselect] kept=905,968 dropped=100,664 grown=100,664 active=1,006,632 (0.5000%) in 46s
+   15/40 | loss 2.0527 | 5 tok/s | LR 1.5e-04 | RAM 2.0G | ETA 0.3h
+   16/40 | loss 2.8281 | 102 tok/s | LR 1.5e-04 | RAM 1.9G | ETA 0.0h
+   17/40 | loss 1.6465 | 103 tok/s | LR 1.4e-04 | RAM 2.0G | ETA 0.0h
+   18/40 | loss 1.7539 | 102 tok/s | LR 1.3e-04 | RAM 2.0G | ETA 0.0h
+   19/40 | loss 2.3242 | 101 tok/s | LR 1.2e-04 | RAM 1.9G | ETA 0.0h
+   20/40 | loss 2.2676 | 104 tok/s | LR 1.2e-04 | RAM 2.0G | ETA 0.0h
+  [eval 20] ppl=9.8200
+   21/40 | loss 2.2734 | 102 tok/s | LR 1.1e-04 | RAM 1.8G | ETA 0.0h
+   22/40 | loss 1.9961 | 104 tok/s | LR 1.0e-04 | RAM 2.0G | ETA 0.0h
+   23/40 | loss 2.1934 | 104 tok/s | LR 9.5e-05 | RAM 2.0G | ETA 0.0h
+   24/40 | loss 1.7676 | 102 tok/s | LR 8.8e-05 | RAM 2.0G | ETA 0.0h
+   25/40 | loss 2.2734 | 102 tok/s | LR 8.1e-05 | RAM 2.0G | ETA 0.0h
+   26/40 | loss 2.2793 | 97 tok/s | LR 7.4e-05 | RAM 1.9G | ETA 0.0h
+   27/40 | loss 2.1582 | 101 tok/s | LR 6.7e-05 | RAM 2.0G | ETA 0.0h
+   28/40 | loss 2.7227 | 102 tok/s | LR 6.1e-05 | RAM 1.9G | ETA 0.0h
+   29/40 | loss 2.4844 | 104 tok/s | LR 5.5e-05 | RAM 2.0G | ETA 0.0h
+  [reselect step 30] dense importance pass...
+  [reselect] kept=905,968 dropped=100,664 grown=100,664 active=1,006,632 (0.5000%) in 46s
+   30/40 | loss 1.2832 | 5 tok/s | LR 4.9e-05 | RAM 2.0G | ETA 0.1h
+   31/40 | loss 1.1562 | 103 tok/s | LR 4.4e-05 | RAM 1.9G | ETA 0.0h
+   32/40 | loss 2.6426 | 105 tok/s | LR 3.9e-05 | RAM 1.9G | ETA 0.0h
+   33/40 | loss 1.6953 | 103 tok/s | LR 3.5e-05 | RAM 1.9G | ETA 0.0h
+   34/40 | loss 2.3730 | 102 tok/s | LR 3.1e-05 | RAM 1.9G | ETA 0.0h
+   35/40 | loss 2.0352 | 100 tok/s | LR 2.8e-05 | RAM 2.0G | ETA 0.0h
+   36/40 | loss 1.4912 | 102 tok/s | LR 2.5e-05 | RAM 2.0G | ETA 0.0h
+   37/40 | loss 2.0293 | 102 tok/s | LR 2.3e-05 | RAM 2.0G | ETA 0.0h
+   38/40 | loss 2.1270 | 102 tok/s | LR 2.1e-05 | RAM 2.0G | ETA 0.0h
+   39/40 | loss 1.4541 | 88 tok/s | LR 2.0e-05 | RAM 2.0G | ETA 0.0h
+   40/40 | loss 2.0078 | 84 tok/s | LR 2.0e-05 | RAM 2.0G | ETA 0.0h
+  [eval 40] ppl=9.7044
+
+=== Complete ===
+Time: 0.1h
+Loss: 2.3574 -> 2.0078
+Skipped: 0/40 steps
+Peak RAM: 1.8GB
+wall time: 399s
+
+================ random, seed 0 ================
+$ python <repo>\benchmarks\baselines_small.py --trainer --model <model> --quant-path <work>\q4\experts_q4.pt --selection random --dataset <work>\train.jsonl --eval-file <work>\eval.jsonl --seq-len 128 --microbatch 2 --steps 40 --train-from 20 --lr 0.0002 --frac 0.005 --eval-every 20 --seed 0 --reselect-every 15 --save-every 80 --no-cuda --checkpoint-dir <work>\random-seed0\ck --log-dir <work>\random-seed0 --tag random
+============================================================
+USAF — Ultra Sparse Adaptive Fine-Tuning
+============================================================
+
+Model: <model>
+Architecture: 24 layers, H=1024, heads=16/8
+MoE: 32 experts, 8 active, intermediate=512
+Trainable: 4 layers (20-23)
+Param naming: model.layers.{i}.block_sparse_moe.experts -> ['gate_up_proj', 'down_proj']
+Router: .block_sparse_moe.router.weight
+  granite experts routed sparse: ['GraniteMoeExperts']
+
+Backend: CPU (DirectML was tried and is not available here)
+GPUs used: 1
+
+Dataset: <work>\train.jsonl
+  Evaluation: 16 samples from <work>\eval.jsonl
+Steps: 40, Batch: 2x1=2
+Tokens: 10,240
+Q4 weights: <work>\q4\experts_q4.pt
+
+Loading model... (trainable: 4 layers)
+Expert prefix: model.layers.{i}.block_sparse_moe.experts confirmed on the model
+Expert tensors: ['gate_up_proj', 'down_proj']
+  170 non-expert params loaded
+  tied lm_head.weight to the input embedding
+Expert modules: 24 of 24 hooked,over 24 layers
+
+Starting training...
+  Sparsity: 0.5%
+  RigL: every 15 steps
+  Log: <work>\random-seed0\train_random.jsonl
+  embedding_multiplier: 12.0 (HF applies it before layer 0)
+  Making 20 frozen layers resident for the cache build
+  frozen cache build 1/120
+  frozen cache build 26/120
+  frozen cache build 51/120
+  frozen cache build 76/120
+  frozen cache build 101/120
+  frozen cache build 120/120
+  frozen cache: salvo <work>\random-seed0\ck\frozen_cache_d19.npy ((120, 128, 1024), 0.03GB)
+  Frozen cache: layers 0..19 for 120 samples
+  Resident set kept until the importance pass
+Importance phase...
+  imp 1/8 | loss 2.5684 | 5s
+  imp 2/8 | loss 2.1543 | 11s
+  imp 3/8 | loss 2.2129 | 17s
+  imp 4/8 | loss 2.4355 | 23s
+  imp 5/8 | loss 1.1025 | 29s
+  imp 6/8 | loss 1.9102 | 35s
+  imp 7/8 | loss 2.0938 | 41s
+  imp 8/8 | loss 2.1172 | 47s
+  Cache resident set released after the importance pass
+Active: 1,006,632/201,326,592 (0.5000%)
+  Router gates: 4 params, 131,072 elements, SGD+momentum lr=2e-06, 100x lower than the experts
+Optimizer: 7.7MB
+
+=== Training (40 steps) ===
+
+  [eval 0] ppl=9.9146
+    1/40 | loss 2.3574 | 103 tok/s | LR 1.0e-04 | RAM 3.6G | ETA 0.0h
+    2/40 | loss 2.3242 | 102 tok/s | LR 2.0e-04 | RAM 3.5G | ETA 0.0h
+    3/40 | loss 1.5049 | 100 tok/s | LR 2.0e-04 | RAM 3.6G | ETA 0.0h
+    4/40 | loss 2.1035 | 101 tok/s | LR 2.0e-04 | RAM 3.5G | ETA 0.0h
+    5/40 | loss 1.7129 | 103 tok/s | LR 2.0e-04 | RAM 3.5G | ETA 0.0h
+    6/40 | loss 1.5098 | 99 tok/s | LR 2.0e-04 | RAM 3.6G | ETA 0.0h
+    7/40 | loss 2.8340 | 101 tok/s | LR 1.9e-04 | RAM 3.6G | ETA 0.0h
+    8/40 | loss 2.0586 | 102 tok/s | LR 1.9e-04 | RAM 3.6G | ETA 0.0h
+    9/40 | loss 2.7051 | 102 tok/s | LR 1.9e-04 | RAM 3.5G | ETA 0.0h
+   10/40 | loss 2.3164 | 104 tok/s | LR 1.8e-04 | RAM 3.5G | ETA 0.0h
+   11/40 | loss 2.1094 | 96 tok/s | LR 1.8e-04 | RAM 3.6G | ETA 0.0h
+   12/40 | loss 2.2637 | 99 tok/s | LR 1.7e-04 | RAM 3.5G | ETA 0.0h
+   13/40 | loss 2.4648 | 102 tok/s | LR 1.7e-04 | RAM 3.5G | ETA 0.0h
+   14/40 | loss 2.4297 | 104 tok/s | LR 1.6e-04 | RAM 3.6G | ETA 0.0h
+   15/40 | loss 2.0938 | 99 tok/s | LR 1.5e-04 | RAM 3.6G | ETA 0.0h
+   16/40 | loss 2.8301 | 102 tok/s | LR 1.5e-04 | RAM 3.6G | ETA 0.0h
+   17/40 | loss 1.6279 | 100 tok/s | LR 1.4e-04 | RAM 3.5G | ETA 0.0h
+   18/40 | loss 1.7725 | 102 tok/s | LR 1.3e-04 | RAM 3.5G | ETA 0.0h
+   19/40 | loss 2.3496 | 104 tok/s | LR 1.2e-04 | RAM 3.5G | ETA 0.0h
+   20/40 | loss 2.3223 | 104 tok/s | LR 1.2e-04 | RAM 3.5G | ETA 0.0h
+  [eval 20] ppl=9.8753
+   21/40 | loss 2.3848 | 98 tok/s | LR 1.1e-04 | RAM 3.5G | ETA 0.0h
+   22/40 | loss 2.0078 | 95 tok/s | LR 1.0e-04 | RAM 3.5G | ETA 0.0h
+   23/40 | loss 2.2012 | 97 tok/s | LR 9.5e-05 | RAM 3.5G | ETA 0.0h
+   24/40 | loss 1.7627 | 100 tok/s | LR 8.8e-05 | RAM 3.6G | ETA 0.0h
+   25/40 | loss 2.3574 | 99 tok/s | LR 8.1e-05 | RAM 3.5G | ETA 0.0h
+   26/40 | loss 2.3340 | 102 tok/s | LR 7.4e-05 | RAM 3.6G | ETA 0.0h
+   27/40 | loss 2.1660 | 104 tok/s | LR 6.7e-05 | RAM 3.6G | ETA 0.0h
+   28/40 | loss 2.7891 | 103 tok/s | LR 6.1e-05 | RAM 3.5G | ETA 0.0h
+   29/40 | loss 2.4961 | 103 tok/s | LR 5.5e-05 | RAM 3.5G | ETA 0.0h
+   30/40 | loss 1.3154 | 103 tok/s | LR 4.9e-05 | RAM 3.5G | ETA 0.0h
+   31/40 | loss 1.1973 | 103 tok/s | LR 4.4e-05 | RAM 3.5G | ETA 0.0h
+   32/40 | loss 2.6992 | 101 tok/s | LR 3.9e-05 | RAM 3.5G | ETA 0.0h
+   33/40 | loss 1.7061 | 104 tok/s | LR 3.5e-05 | RAM 3.5G | ETA 0.0h
+   34/40 | loss 2.3965 | 102 tok/s | LR 3.1e-05 | RAM 3.5G | ETA 0.0h
+   35/40 | loss 2.0645 | 102 tok/s | LR 2.8e-05 | RAM 3.5G | ETA 0.0h
+   36/40 | loss 1.4746 | 98 tok/s | LR 2.5e-05 | RAM 3.5G | ETA 0.0h
+   37/40 | loss 2.0859 | 104 tok/s | LR 2.3e-05 | RAM 3.5G | ETA 0.0h
+   38/40 | loss 2.2051 | 103 tok/s | LR 2.1e-05 | RAM 3.6G | ETA 0.0h
+   39/40 | loss 1.4941 | 102 tok/s | LR 2.0e-05 | RAM 3.5G | ETA 0.0h
+   40/40 | loss 2.0762 | 100 tok/s | LR 2.0e-05 | RAM 3.5G | ETA 0.0h
+  [eval 40] ppl=9.8663
+
+=== Complete ===
+Time: 0.0h
+Loss: 2.3574 -> 2.0762
+Skipped: 0/40 steps
+Peak RAM: 3.5GB
+wall time: 313s
+
+================ router, seed 0 ================
+$ python <repo>\benchmarks\baselines_small.py --trainer --model <model> --quant-path <work>\q4\experts_q4.pt --selection none --dataset <work>\train.jsonl --eval-file <work>\eval.jsonl --seq-len 128 --microbatch 2 --steps 40 --train-from 20 --lr 0.0002 --frac 0.005 --eval-every 20 --seed 0 --reselect-every 15 --save-every 80 --no-cuda --checkpoint-dir <work>\router-seed0\ck --log-dir <work>\router-seed0 --tag router
+============================================================
+USAF — Ultra Sparse Adaptive Fine-Tuning
+============================================================
+
+Model: <model>
+Architecture: 24 layers, H=1024, heads=16/8
+MoE: 32 experts, 8 active, intermediate=512
+Trainable: 4 layers (20-23)
+Param naming: model.layers.{i}.block_sparse_moe.experts -> ['gate_up_proj', 'down_proj']
+Router: .block_sparse_moe.router.weight
+  granite experts routed sparse: ['GraniteMoeExperts']
+
+Backend: CPU (DirectML was tried and is not available here)
+GPUs used: 1
+
+Dataset: <work>\train.jsonl
+  Evaluation: 16 samples from <work>\eval.jsonl
+Steps: 40, Batch: 2x1=2
+Tokens: 10,240
+Q4 weights: <work>\q4\experts_q4.pt
+
+Loading model... (trainable: 4 layers)
+Expert prefix: model.layers.{i}.block_sparse_moe.experts confirmed on the model
+Expert tensors: ['gate_up_proj', 'down_proj']
+  170 non-expert params loaded
+  tied lm_head.weight to the input embedding
+Expert modules: 24 of 24 hooked,over 24 layers
+
+Starting training...
+  Sparsity: 0.5%
+  RigL: every 15 steps
+  Log: <work>\router-seed0\train_router.jsonl
+  embedding_multiplier: 12.0 (HF applies it before layer 0)
+  Making 20 frozen layers resident for the cache build
+  frozen cache build 1/120
+  frozen cache build 26/120
+  frozen cache build 51/120
+  frozen cache build 76/120
+  frozen cache build 101/120
+  frozen cache build 120/120
+  frozen cache: salvo <work>\router-seed0\ck\frozen_cache_d19.npy ((120, 128, 1024), 0.03GB)
+  Frozen cache: layers 0..19 for 120 samples
+  Resident set kept until the importance pass
+Importance phase...
+  imp 1/8 | loss 2.5684 | 5s
+  imp 2/8 | loss 2.1543 | 11s
+  imp 3/8 | loss 2.2129 | 17s
+  imp 4/8 | loss 2.4355 | 23s
+  imp 5/8 | loss 1.1025 | 29s
+  imp 6/8 | loss 1.9102 | 35s
+  imp 7/8 | loss 2.0938 | 41s
+  imp 8/8 | loss 2.1172 | 47s
+  Cache resident set released after the importance pass
+Active: 0/201,326,592 (0.0000%)
+  Router gates: 4 params, 131,072 elements, SGD+momentum lr=2e-06, 100x lower than the experts
+Optimizer: 0.0MB
+
+=== Training (40 steps) ===
+
+  [eval 0] ppl=9.9146
+    1/40 | loss 2.3574 | 139 tok/s | LR 1.0e-04 | RAM 1.9G | ETA 0.0h
+    2/40 | loss 2.3223 | 136 tok/s | LR 2.0e-04 | RAM 1.8G | ETA 0.0h
+    3/40 | loss 1.5059 | 136 tok/s | LR 2.0e-04 | RAM 1.9G | ETA 0.0h
+    4/40 | loss 2.1055 | 138 tok/s | LR 2.0e-04 | RAM 1.9G | ETA 0.0h
+    5/40 | loss 1.7168 | 137 tok/s | LR 2.0e-04 | RAM 1.9G | ETA 0.0h
+    6/40 | loss 1.5107 | 131 tok/s | LR 2.0e-04 | RAM 1.9G | ETA 0.0h
+    7/40 | loss 2.8359 | 132 tok/s | LR 1.9e-04 | RAM 1.9G | ETA 0.0h
+    8/40 | loss 2.0586 | 136 tok/s | LR 1.9e-04 | RAM 1.9G | ETA 0.0h
+    9/40 | loss 2.7031 | 139 tok/s | LR 1.9e-04 | RAM 1.8G | ETA 0.0h
+   10/40 | loss 2.3164 | 136 tok/s | LR 1.8e-04 | RAM 1.9G | ETA 0.0h
+   11/40 | loss 2.1113 | 137 tok/s | LR 1.8e-04 | RAM 1.9G | ETA 0.0h
+   12/40 | loss 2.2676 | 136 tok/s | LR 1.7e-04 | RAM 1.9G | ETA 0.0h
+   13/40 | loss 2.4668 | 139 tok/s | LR 1.7e-04 | RAM 1.9G | ETA 0.0h
+   14/40 | loss 2.4355 | 135 tok/s | LR 1.6e-04 | RAM 1.9G | ETA 0.0h
+   15/40 | loss 2.0938 | 134 tok/s | LR 1.5e-04 | RAM 1.9G | ETA 0.0h
+   16/40 | loss 2.8340 | 133 tok/s | LR 1.5e-04 | RAM 1.9G | ETA 0.0h
+   17/40 | loss 1.6328 | 135 tok/s | LR 1.4e-04 | RAM 1.9G | ETA 0.0h
+   18/40 | loss 1.7754 | 137 tok/s | LR 1.3e-04 | RAM 1.9G | ETA 0.0h
+   19/40 | loss 2.3535 | 137 tok/s | LR 1.2e-04 | RAM 1.9G | ETA 0.0h
+   20/40 | loss 2.3281 | 128 tok/s | LR 1.2e-04 | RAM 1.9G | ETA 0.0h
+  [eval 20] ppl=9.9073
+   21/40 | loss 2.3945 | 133 tok/s | LR 1.1e-04 | RAM 1.8G | ETA 0.0h
+   22/40 | loss 2.0078 | 135 tok/s | LR 1.0e-04 | RAM 1.9G | ETA 0.0h
+   23/40 | loss 2.2031 | 132 tok/s | LR 9.5e-05 | RAM 1.8G | ETA 0.0h
+   24/40 | loss 1.7637 | 136 tok/s | LR 8.8e-05 | RAM 1.8G | ETA 0.0h
+   25/40 | loss 2.3652 | 136 tok/s | LR 8.1e-05 | RAM 1.9G | ETA 0.0h
+   26/40 | loss 2.3438 | 136 tok/s | LR 7.4e-05 | RAM 1.9G | ETA 0.0h
+   27/40 | loss 2.1660 | 134 tok/s | LR 6.7e-05 | RAM 1.8G | ETA 0.0h
+   28/40 | loss 2.7910 | 137 tok/s | LR 6.1e-05 | RAM 1.9G | ETA 0.0h
+   29/40 | loss 2.4961 | 134 tok/s | LR 5.5e-05 | RAM 1.8G | ETA 0.0h
+   30/40 | loss 1.3193 | 127 tok/s | LR 4.9e-05 | RAM 1.9G | ETA 0.0h
+   31/40 | loss 1.2031 | 133 tok/s | LR 4.4e-05 | RAM 1.9G | ETA 0.0h
+   32/40 | loss 2.7070 | 136 tok/s | LR 3.9e-05 | RAM 1.9G | ETA 0.0h
+   33/40 | loss 1.7080 | 134 tok/s | LR 3.5e-05 | RAM 1.9G | ETA 0.0h
+   34/40 | loss 2.4062 | 136 tok/s | LR 3.1e-05 | RAM 1.9G | ETA 0.0h
+   35/40 | loss 2.0703 | 133 tok/s | LR 2.8e-05 | RAM 1.9G | ETA 0.0h
+   36/40 | loss 1.4805 | 137 tok/s | LR 2.5e-05 | RAM 1.9G | ETA 0.0h
+   37/40 | loss 2.0938 | 133 tok/s | LR 2.3e-05 | RAM 1.8G | ETA 0.0h
+   38/40 | loss 2.2109 | 134 tok/s | LR 2.1e-05 | RAM 1.9G | ETA 0.0h
+   39/40 | loss 1.4990 | 135 tok/s | LR 2.0e-05 | RAM 1.9G | ETA 0.0h
+   40/40 | loss 2.0801 | 134 tok/s | LR 2.0e-05 | RAM 1.9G | ETA 0.0h
+  [eval 40] ppl=9.9067
+
+=== Complete ===
+Time: 0.0h
+Loss: 2.3574 -> 2.0801
+Skipped: 0/40 steps
+Peak RAM: 1.8GB
+wall time: 271s
+
+================ lora, seed 0 ================
+$ python tools/baseline_lora.py --model <work>\model-from-q4 --dataset <work>\train.jsonl --eval-file <work>\eval.jsonl --seq-len 128 --microbatch 2 --steps 40 --train-from 20 --lr 0.0002 --frac 0.005 --eval-every 20 --seed 0 --log-dir <work>\lora-seed0 --tag lora
+Loading weights:   0%|          | 0/218 [00:00<?, ?it/s]Loading weights:   9%|▉         | 20/218 [00:00<00:02, 67.27it/s]Loading weights:  15%|█▍        | 32/218 [00:00<00:02, 73.45it/s]Loading weights:  18%|█▊        | 40/218 [00:00<00:03, 48.04it/s]Loading weights:  23%|██▎       | 50/218 [00:00<00:03, 47.70it/s]Loading weights:  28%|██▊       | 61/218 [00:01<00:03, 48.02it/s]Loading weights:  31%|███       | 67/218 [00:01<00:03, 38.75it/s]Loading weights:  34%|███▍      | 74/218 [00:01<00:04, 34.01it/s]Loading weights:  38%|███▊      | 83/218 [00:01<00:03, 39.65it/s]Loading weights:  41%|████▏     | 90/218 [00:01<00:02, 44.71it/s]Loading weights:  44%|████▍     | 97/218 [00:02<00:03, 40.16it/s]Loading weights:  47%|████▋     | 102/218 [00:02<00:03, 31.34it/s]Loading weights:  51%|█████     | 111/218 [00:02<00:03, 33.99it/s]Loading weights:  55%|█████▍    | 119/218 [00:02<00:02, 33.48it/s]Loading weights:  59%|█████▊    | 128/218 [00:03<00:02, 38.34it/s]Loading weights:  63%|██████▎   | 138/218 [00:03<00:01, 48.46it/s]Loading weights:  66%|██████▌   | 144/218 [00:03<00:01, 41.42it/s]Loading weights:  68%|██████▊   | 149/218 [00:03<00:02, 31.67it/s]Loading weights:  73%|███████▎  | 159/218 [00:03<00:01, 34.76it/s]Loading weights:  75%|███████▌  | 164/218 [00:04<00:01, 28.19it/s]Loading weights:  80%|███████▉  | 174/218 [00:04<00:01, 34.90it/s]Loading weights:  82%|████████▏ | 179/218 [00:04<00:01, 35.92it/s]Loading weights:  84%|████████▍ | 184/218 [00:04<00:01, 30.52it/s]Loading weights:  88%|████████▊ | 191/218 [00:05<00:00, 28.16it/s]Loading weights:  94%|█████████▍| 205/218 [00:05<00:00, 40.69it/s]Loading weights:  96%|█████████▋| 210/218 [00:05<00:00, 40.56it/s]Loading weights: 100%|██████████| 218/218 [00:05<00:00, 40.30it/s]
+LoRA: 1,179,648 parameters (0.586% of the expert weights of 4 layers)
+  [eval 0] ppl=9.9115
+  step 10/40 | loss 2.3194
+  step 20/40 | loss 2.2914
+  [eval 20] ppl=9.7308
+  step 30/40 | loss 1.2772
+  step 40/40 | loss 2.0313
+  [eval 40] ppl=9.6595
+wall time: 188s
