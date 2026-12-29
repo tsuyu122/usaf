@@ -1,8 +1,8 @@
 """An evaluation that scored no token must not be reported as a perplexity.
 
-The script that made the 30B run ended its log with "4.52 -> 1.00": exp of a
-loss of zero, printed as the final held-out perplexity of a run whose last real
-evaluation was 4.24. The trainer has to return "not measured" instead.
+The script that made the 30B run ended its log with "4.52 -> 1.00" for a run
+whose last real evaluation was 4.24: a placeholder perplexity of 1 printed as if
+it had been measured. The trainer has to return "not measured" instead.
 """
 import math
 from types import SimpleNamespace
