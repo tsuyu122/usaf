@@ -5,6 +5,7 @@ loss of zero, printed as the final held-out perplexity of a run whose last real
 evaluation was 4.24. The trainer has to return "not measured" instead.
 """
 import math
+from types import SimpleNamespace
 
 import torch
 
@@ -18,10 +19,7 @@ class _Replay:
     detach_at = -1
     n_layers = 0
 
-    class cache:
-        @staticmethod
-        def evict_all():
-            pass
+    cache = SimpleNamespace(evict_all=lambda: None)
 
     def prelude(self, ids):
         return ids, None, None, None
