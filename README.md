@@ -1,108 +1,70 @@
-# USAF — Ultra Sparse Adaptive Fine-Tuning
+# USAF: Ultra Sparse Adaptive Fine-Tuning
 
-[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE) [![Python](https://img.shields.io/badge/Python-3.10%2B-blue)](https://python.org) [![Status](https://img.shields.io/badge/Status-Alpha_1.0-orange)]()
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE) [![CI](https://github.com/tsuyu122/usaf/actions/workflows/ci.yml/badge.svg)](https://github.com/tsuyu122/usaf/actions/workflows/ci.yml)
 
-Experimental sparse fine-tuning prototype for Mixture-of-Experts (MoE) models on consumer hardware.
+A research prototype for sparse fine-tuning of Mixture-of-Experts (MoE) models on consumer
+hardware: instead of adding adapters, it trains a small fixed fraction of the expert weights
+in place, together with the router.
 
-On the reference run (**Qwen3-30B-A3B**), the run trained **24,159,176 / 4,831,838,208** expert parameters (**0.50%**) plus the router on a single **12 GB AMD Radeon RX 6750 XT** via DirectML on Windows.
+## What it is
 
-> **Scope note:** this is an **alpha research prototype**. The 30B runs below were made with an earlier script, `train.py`, which is now only in the git history; `usaf` is the maintained trainer. Other families have only been run on tiny random models.
+- **Sparse expert updates.** An importance pass picks the positions with the largest gradients
+  in each expert tensor (0.5% by default). Only those are updated, with `SparseAdam`.
+- **Router training.** The gating weights are trained with their own SGD optimizer at a
+  hundredth of the expert learning rate.
+- **Reselection (RigL-style).** Every `--reselect-every` steps (default 50) a dense pass drops
+  the weights that moved least and grows others, keeping the active count fixed.
+- **4-bit experts.** Expert weights are stored in a 4-bit per-group format
+  (`usaf/quantization.py`); trainable layers keep fp16 copies in host RAM.
 
----
+Unlike LoRA-style methods, the result changes the expert weights themselves. That is a
+structural difference, not a demonstrated advantage.
 
-## Method Overview
+## Status
 
-- **Sparse expert updates (0.5% active):** an initial importance pass selects the highest-gradient-magnitude positions in each fused expert tensor; only those active indices are updated with `SparseAdam`.
-- **Router co-training:** the gating network is trained jointly with its own SGD optimizer alongside the sparse experts.
-- **Dynamic reselection (RigL):** every `RESELECT_EVERY` steps (default `50`), a dense pass drops underperforming weights and grows replacements while keeping the active fraction fixed at 0.5%.
-- **4-bit quantized base + resident fp16 caching:** expert weights are stored in USAF's asymmetric per-group (128) 4-bit format (`usaf/quantization.py`). Trainable layers keep fp16 copies in RAM so dequantization runs once per layer instead of every forward pass.
-
-## Feature Comparison
-
-Structural comparison only — no side-by-side benchmark against LoRA, QLoRA, DoRA, Full FT, or random-selection baselines has been run in this repository.
-
-| Property | USAF | LoRA | QLoRA | DoRA | Full FT |
-|---|---|---|---|---|---|
-| Trains expert weights directly | Yes | No (adapters) | No (adapters) | No (adapters) | Yes |
-| Trains router | Yes | No | No | No | Yes |
-| Measured on 12 GB AMD (DirectML) | Yes | Not run | Not run | Not run | Not run |
-| Active set updates dynamically (RigL) | Yes | No | No | No | N/A |
-
-## Measured Runs
-
-### 1. DirectML Reference Run (`RX 6750 XT 12 GB`)
-
-Numbers below are taken directly from [`logs/qwen3_12h_final.jsonl`](logs/qwen3_12h_final.jsonl) and [`logs/train_final.log`](logs/train_final.log):
-
-- **Model:** Qwen3-30B-A3B (180 steps, 371 train + 10 eval blocks of 512 tokens, 189,952 train tokens)
-- **Active parameters:** `24,159,176 / 4,831,838,208` (`0.5000%`) + router
-
-| Metric | Value | Notes |
-|---|---|---|
-| Train loss (step 1 → step 180) | `1.4316` → `0.9985` | Single steps are noisy (`min=0.5742`, `max=2.0273`) |
-| Train loss (mean first 10 → last 10) | `1.4295` → `1.1654` | `-18.5%` (`-18.6%` vs step 1) |
-| In-domain perplexity (step 30 → 180) | `2.83` → `2.76` | **First logged eval is at step 30, not step 0** |
-| Held-out perplexity (step 30 → 180) | `4.52` → `4.24` | `-6.2%` on separate held-out split |
-| Non-finite / skipped steps | `0 / 180` | fp16 with manual loss scaling |
-| Throughput (all 180 steps) | `8.80 tok/s` median (`8.47` mean) | `8.73 tok/s` mean on 174 non-eval steps (max `9.60`) |
-| Non-eval step time (174 steps) | `116.8 s` median (`117.5 s` mean) | Range `106.9–145.2 s` |
-| Eval step time (6 steps, every 30) | `1,136.5–1,223.7 s` each | `7,047.9 s` (`1.96 h`) total |
-| Total wall clock | `7.64 h` (`27,487.6 s`) | `7.8 h` end-to-end incl. startup (`train_final.log`) |
-| Peak RAM | `19.0 GB` | Median `14.8 GB` |
-
-*Known log bug:* the final summary line printed in `logs/train_final.log` displays `4.52 -> 1.00` instead of `4.52 -> 4.24`; the per-step `[eval 180]` line and `logs/qwen3_12h_final.jsonl` record the true final values (`in-domain ppl=2.76`, `held-out ppl=4.24`).
-
-### 2. RigL Reselection Passes (Logged)
-
-| Step | Duration | Kept / 24,159,176 | Turnover |
-|---|---|---|---|
-| 50 | `214 s` | `1,915,870` | `92.1%` |
-| 100 | `218 s` | `1,364,238` | `94.4%` |
-| 150 | `219 s` | `4,316,618` | `82.1%` |
-
-> **Methodological caveat:** 82–94% of the active set churns on each reselection pass. Without a controlled random-selection baseline (0.5% random weights, same steps and GPU), this run alone cannot isolate the benefit of gradient-based importance selection from training the router + arbitrary sparse weights.
-
-### 3. Per-Step Eval Curve
-
-Logged every 30 steps in `logs/qwen3_12h_final.jsonl`:
-
-| Step | Eval Loss | In-domain PPL | Held-out Loss | Held-out PPL |
-|---|---|---|---|---|
-| 30 | `1.0395` | `2.83` | `1.5088` | `4.52` |
-| 60 | `1.0334` | `2.81` | `1.4811` | `4.40` |
-| 90 | `1.0264` | `2.79` | `1.4557` | `4.29` |
-| 120 | `1.0187` | `2.77` | `1.4504` | `4.26` |
-| 150 | `1.0201` | `2.77` | `1.4567` | `4.29` |
-| 180 | `1.0169` | `2.76` | `1.4455` | `4.24` |
-
-### 4. CUDA Benchmark (`1× NVIDIA Tesla T4`, Kaggle)
-
-A separate short benchmark on a single Tesla T4 (16 GB) is logged in [`benchmarks/cuda_t4.md`](benchmarks/cuda_t4.md) and [`benchmarks/cuda_t4_run.log`](benchmarks/cuda_t4_run.log):
-
-- **Config:** Qwen3-30B-A3B, 4 trainable layers (44–47), `FRAC=0.5%` (`12,079,588` active params), `seq_len=256`, 4-sample overfit pool (20 steps)
-- **Results:** `4.5 tok/s` (`56.8 s/step`), `8.0 GB` VRAM peak, `15.8 GB` host RAM peak, `0 / 20` skipped, probe loss `1.6807 → 1.1895`.
-
-## Model Family Support (Actual Status)
+Alpha (`1.0.0-alpha.1`). The one full-size run was made with an earlier script. The current
+`usaf` trainer is tested on tiny random models and was run on a 1B-parameter model for the
+small comparison below. No benefit over LoRA or over random selection has been shown at full
+size.
 
 | Family | Quantize and train | What was run |
 |---|---|---|
-| **Qwen3-MoE** | Works | 30B runs (DirectML and T4) and the tiny-model test |
-| **Mixtral** | Works | tiny-model test |
-| **OLMoE** | Works | tiny-model test |
-| **DeepSeek-V3** | Works | tiny-model test, dense first layer included |
-| **GraniteMoe** | Works | tiny-model test |
+| Qwen3-MoE | Works | tiny-model test; 30B runs with the earlier script |
+| Mixtral | Works | tiny-model test |
+| OLMoE | Works | tiny-model test |
+| DeepSeek-V3 | Works | tiny-model test, dense first layer included |
+| GraniteMoe | Works | tiny-model test; 1B CPU comparison |
 
-## Backend Status
-
-| Component | Status |
+| Backend | Status |
 |---|---|
-| DirectML (AMD / Windows) | Used for the 180-step 30B reference run (`logs/train_final.log`) |
-| CUDA (single GPU) | Tested on 1× Tesla T4 (`benchmarks/cuda_t4.md`) |
-| Multi-GPU (`DataParallel`) | Not effective for the manual per-layer training loop |
-| CPU fallback | Automatic when `torch-directml` is unavailable or incompatible |
-| Vulkan kernels (`usaf/vulkan`) | Optional; numerically tested against PyTorch. `usaf/qwen3_layer_vk.py` is experimental and unused by entry points |
+| DirectML (AMD, Windows) | Used for the 30B reference run |
+| CUDA, one GPU | Benchmarked on a Tesla T4 |
+| Multi-GPU | Not supported: the training loop runs on one device |
+| CPU | Works, used when DirectML is unavailable; very slow, because fp16 matrix products are slow on CPU |
 
-## Quick Start
+## Main results
+
+The 30B reference run: **Qwen3-30B-A3B** on one 12 GB **AMD Radeon RX 6750 XT** (DirectML,
+Windows), 180 steps, `24,159,176 / 4,831,838,208` expert parameters (0.50%) plus the router.
+It was made with `train.py`, which is no longer in the tree
+(`git show a12a17e:train.py`).
+
+| Metric | Value |
+|---|---|
+| Train loss, mean of first 10 → last 10 steps | `1.4295` → `1.1654` |
+| In-domain perplexity, step 30 → 180 | `2.83` → `2.76` |
+| Held-out perplexity, step 30 → 180 | `4.52` → `4.24` |
+| Throughput, median | `8.80 tok/s` |
+| Wall clock | `7.64 h` |
+| Peak host RAM | `19.0 GB` |
+
+The first evaluation is at step 30, not step 0, and there was no control run. Full tables,
+the evaluation curve and the Tesla T4 benchmark are in
+[docs/reference_run.md](docs/reference_run.md).
+
+## Installation
+
+Python 3.10 or newer.
 
 ```bash
 pip install -e .
@@ -111,64 +73,92 @@ pip install -e .
 pip install -e ".[dml]"
 ```
 
-## The `usaf` CLI
-
-`pip install -e .` installs `usaf`, the trainer (`usaf/train.py`). Three commands take a MoE model from download to exported weights:
+## Usage
 
 ```bash
+# 1. Pack the expert weights in 4 bits (writes q4/experts_q4.pt)
 python -m usaf.quantize --model ibm-granite/granite-3.1-1b-a400m-base --out q4
-usaf --model ibm-granite/granite-3.1-1b-a400m-base --quant-path q4/experts_q4.pt --dataset data.jsonl --cuda --steps 200 --export-hf out
+
+# 2. Train, then write a plain HuggingFace model directory
+usaf --model ibm-granite/granite-3.1-1b-a400m-base --quant-path q4/experts_q4.pt \
+     --dataset data.jsonl --eval-file eval.jsonl --cuda --steps 200 --export-hf out
 ```
 
-Qwen3-MoE, OLMoE, Mixtral, DeepSeek-V3 and GraniteMoe are each quantized and trained on a tiny random model in `tests/test_families_e2e.py`. That shows the command line runs on them, not what they learn at full size.
-
-```bash
-usaf --model ibm-granite/granite-3.1-1b-a400m-base --dataset data.jsonl --cuda --steps 200 --eval-file eval.jsonl
-```
-
-`--selection random` trains a randomly chosen set of the same size, as a control for the gradient selection, and `--selection none` trains the router alone, with no expert weight. `python tools/baseline_lora.py` trains LoRA on the same layers with a matching budget, on the same data and metric. `usaf --help` lists every option. GraniteMoe has been run end to end on a tiny CPU test model; the tables below only report the runs that were measured.
-
-## Using Your Own Model
-
-### 1. Prepare a tokenized JSONL dataset
-
-Each line must contain `input_ids` and `labels` of equal length. **Do not pre-shift `labels`** — the training loop performs the causal shift internally:
+Each line of the dataset is a JSON object with `input_ids` and `labels` of the same length,
+exactly `--seq-len` tokens (default 512). Do not shift the labels; the trainer does it. Use
+`-100` for positions that should not be scored.
 
 ```json
-{"input_ids": [1, 2, 3, ...], "labels": [1, 2, 3, ...]}
+{"input_ids": [1, 2, 3], "labels": [1, 2, 3]}
 ```
 
-### 2. Quantize the expert weights
+`usaf --help` lists every option, including `--resume`, `--export` (4-bit), `--eval-only` and
+`--generate-after`.
+
+## Baselines
+
+Three controls use the same data, layers, step count and perplexity metric:
 
 ```bash
-python -m usaf.quantize --model <folder or HF id> --out q4
+# Random selection: a random set of the same size, kept for the whole run
+usaf ... --selection random --seed 1
+
+# Router only: no expert weight is trained
+usaf ... --selection none
+
+# LoRA on the experts of the same layers, rank matched to --frac; the router trains as in USAF
+python tools/baseline_lora.py --model M --dataset train.jsonl --eval-file eval.jsonl --cuda
 ```
 
-This writes `q4/experts_q4.pt`: USAF's asymmetric per-group (128) 4-bit packing with fp16 scales and zero-points (`usaf/quantization.py`).
+`python benchmarks/baselines_small.py --model <granite folder> --work <scratch folder>` runs
+all four on `granite-3.1-1b-a400m-base` on CPU. Its results, raw log and caveats are in
+[benchmarks/baselines_small.md](benchmarks/baselines_small.md). It is too short and too small
+to rank the methods.
 
-### 3. Train
+**Not measured:** any of these controls on a 30B model or on a GPU, and QLoRA, DoRA or full
+fine-tuning at any size.
+
+## Limitations
+
+- No controlled comparison at full size. 82–94% of the active set was replaced at each
+  reselection in the 30B run, so it does not show that the selected weights matter.
+- Training is fp16 only.
+- One GPU. The loop calls the layers directly, so `DataParallel` has no effect.
+- `torch-directml` needs older PyTorch versions.
+- The layer budget is an estimate; on out-of-memory the run restarts with fewer layers.
+- `usaf/experimental/` holds code that no entry point uses, including a Vulkan implementation
+  of the Qwen3 layer. The Vulkan kernels are optional and only tested against PyTorch.
+
+## Development
 
 ```bash
-usaf --model <folder or HF id> --quant-path q4/experts_q4.pt --dataset data.jsonl --steps 200
+pip install -e ".[dev]"
+pytest                 # add -n 4 if pytest-xdist is installed
+ruff check usaf/
 ```
 
-### Optional: building the Vulkan kernels
+End-to-end tests build tiny random models on the fly, so no download is needed. Tests for
+CUDA, DirectML and Vulkan are skipped where the device is missing.
 
-Requires the Vulkan SDK (`glslc`), CMake 3.20+, and `pybind11`:
+| Path | Contents |
+|---|---|
+| `usaf/train.py` | command line, device setup, out-of-memory retry |
+| `usaf/trainer/` | layer replay, selection, reselection, training loop, evaluation, export |
+| `usaf/` | model detection, expert cache, per-family forwards, quantization, optimizer |
+| `tools/` | LoRA baseline, refusal evaluation, LM Studio install |
+| `benchmarks/` | benchmark scripts and logs |
+
+Optional Vulkan kernels (Vulkan SDK with `glslc`, CMake 3.20+, `pybind11`):
 
 ```bash
-pip install pybind11
-cmake -S usaf/vulkan -B build -DCMAKE_BUILD_TYPE=Release \
-      -DPython3_EXECUTABLE=$(which python)
+cmake -S usaf/vulkan -B build -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE=$(which python)
 cmake --build build --config Release
 PYTHONPATH=build/Release python -m pytest tests/test_vulkan_kernels.py -q
 ```
 
-## Known Limitations & Testing Notes
-
-- No controlled comparison exists yet against LoRA, QLoRA, DoRA, router-only, or random-selection 0.5% baselines on the same task/GPU/seed.
-- `torch-directml` compatibility depends on older PyTorch versions.
+Further reading: [optimization notes](docs/optimization.md),
+[refusal-boundary experiments](docs/experiments/refusal/README.md), [changelog](CHANGELOG.md).
 
 ## License
 
-Apache 2.0. See [LICENSE](LICENSE). Contributions: [CLA](CLA.md).
+Apache 2.0, see [LICENSE](LICENSE). Contributions require the [CLA](CLA.md).
