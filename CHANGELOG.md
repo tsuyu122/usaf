@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0-alpha.1 (unreleased)
+## 1.0.0-alpha.1 - 2026-12-30
 
 First tagged version of the research prototype.
 

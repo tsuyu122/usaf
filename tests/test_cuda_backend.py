@@ -15,6 +15,7 @@ def test_setup_device_refuses_cuda_it_cannot_use(monkeypatch):
     from usaf.train import TrainConfig, setup_device
 
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 0)
 
     cfg = TrainConfig(model_path="m", dataset_path="d", use_cuda=True)
     with pytest.raises(SystemExit) as ei:
