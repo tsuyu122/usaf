@@ -79,12 +79,19 @@ pip install -e ".[dml]"
 # 1. Pack the expert weights in 4 bits (writes q4/experts_q4.pt)
 python -m usaf.quantize --model ibm-granite/granite-3.1-1b-a400m-base --out q4
 
-# 2. Train, then write a plain HuggingFace model directory
+# 2. Tokenize your own text files into data.jsonl and eval.jsonl
+python tools/prepare_dataset.py --model ibm-granite/granite-3.1-1b-a400m-base \
+     --input corpus.txt --out data.jsonl --eval-out eval.jsonl
+
+# 3. Train, then write a plain HuggingFace model directory
 usaf --model ibm-granite/granite-3.1-1b-a400m-base --quant-path q4/experts_q4.pt \
      --dataset data.jsonl --eval-file eval.jsonl --cuda --steps 200 --export-hf out
 ```
 
-Each line of the dataset is a JSON object with `input_ids` and `labels` of the same length,
+**Security:** `usaf` loads models with `trust_remote_code=True`, so Python code shipped inside a
+model repository can run on your machine. Only use models from sources you trust.
+
+If you build the dataset yourself, each line is a JSON object with `input_ids` and `labels` of the same length,
 exactly `--seq-len` tokens (default 512). Do not shift the labels; the trainer does it. Use
 `-100` for positions that should not be scored.
 
@@ -145,7 +152,7 @@ CUDA, DirectML and Vulkan are skipped where the device is missing.
 | `usaf/train.py` | command line, device setup, out-of-memory retry |
 | `usaf/trainer/` | layer replay, selection, reselection, training loop, evaluation, export |
 | `usaf/` | model detection, expert cache, per-family forwards, quantization, optimizer |
-| `tools/` | LoRA baseline, refusal evaluation, LM Studio install |
+| `tools/` | dataset preparation, LoRA baseline, refusal evaluation, LM Studio install |
 | `benchmarks/` | benchmark scripts and logs |
 
 Optional Vulkan kernels (Vulkan SDK with `glslc`, CMake 3.20+, `pybind11`):

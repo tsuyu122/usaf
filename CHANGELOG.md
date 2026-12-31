@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `tools/prepare_dataset.py` turns plain text files into the tokenized JSONL the trainer reads.
+- The README warns that models are loaded with `trust_remote_code=True`.
+
 ## 1.0.0-alpha.1 - 2026-12-30
 
 First tagged version of the research prototype.
